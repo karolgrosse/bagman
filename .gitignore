@@ -3,6 +3,7 @@ data/bags/
 
 # Python / tooling
 .venv/
+dist/
 __pycache__/
 *.pyc
 .pytest_cache/

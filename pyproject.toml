@@ -1,0 +1,27 @@
+[project]
+name = "bagman"
+version = "0.1.0"
+description = "Evaluate robot test runs from ROS 1 bags in the terminal"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "karolgrosse" }]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "rosbags>=0.11.11",
+    "textual>=8.2.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+# Ruff's default rules (real errors like unused imports) + "I" (sorted imports).
+extend-select = ["I"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
