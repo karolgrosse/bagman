@@ -1,0 +1,9 @@
+# Example bags: large and/or not ours to redistribute (see README for sources)
+data/bags/
+
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
