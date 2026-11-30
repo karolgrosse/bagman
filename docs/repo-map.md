@@ -15,7 +15,8 @@ bagman/
 │   └── repo-map.md       This file
 └── src/
     └── bagman/
-        └── __init__.py   Marks the folder as the `bagman` package (empty for now)
+        ├── __init__.py   Marks the folder as the `bagman` package (empty for now)
+        └── bagdata.py    All bag reading: bag overview (duration, topics, rates)
 ```
 
 Not in git:
