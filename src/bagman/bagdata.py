@@ -32,7 +32,6 @@ class TopicInfo:
     name: str  # e.g. "/odom"
     msgtype: str  # short ROS 1 form, e.g. "nav_msgs/Odometry"
     count: int  # number of messages
-    rate: float  # approximate rate in Hz: count / bag duration
 
 
 @dataclass
@@ -55,17 +54,7 @@ def short_msgtype(msgtype: str) -> str:
     return msgtype.replace("/msg/", "/")
 
 
-def approximate_rate(count: int, duration: float) -> float:
-    """Messages per second over the whole bag.
-
-    Only approximate: a topic that starts late looks slower than it really is.
-    """
-    if duration <= 0:
-        return 0.0
-    return count / duration
-
-
-def merge_topics(connections: list[Connection], duration: float) -> list[TopicInfo]:
+def merge_topics(connections: list[Connection]) -> list[TopicInfo]:
     """Turn the bag's connections into one TopicInfo per topic, sorted by name.
 
     A topic can have several connections (one per publisher, e.g. two nodes both
@@ -81,9 +70,7 @@ def merge_topics(connections: list[Connection], duration: float) -> list[TopicIn
 
     topics = []
     for name in sorted(counts):
-        count = counts[name]
-        rate = approximate_rate(count, duration)
-        topics.append(TopicInfo(name, types[name], count, rate))
+        topics.append(TopicInfo(name, types[name], counts[name]))
     return topics
 
 
@@ -100,7 +87,7 @@ def read_bag_info(path: Path) -> BagInfo:
             end = reader.end_time / NANOSECONDS_PER_SECOND
             duration = end - start
             # Must happen inside the `with`: closing the reader empties connections.
-            topics = merge_topics(reader.connections, duration)
+            topics = merge_topics(reader.connections)
     except ReaderError as error:
         raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 

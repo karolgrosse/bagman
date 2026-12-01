@@ -1,15 +1,25 @@
 """The Textual app: shows one bag's overview (file, duration, topics table).
 
-This module only displays data; it gets a ready-made BagInfo and never reads bags.
+This module only displays data: it gets ready-made data from bagdata.py, asks
+summary.py for the numbers, and never reads bags itself.
 """
 
 from datetime import datetime
 
+import numpy as np
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.widgets import DataTable, Footer, Header, Static
 
 from bagman.bagdata import BagInfo, is_sim_time
+from bagman.summary import precise_rate
+
+
+def format_rate(rate: float | None) -> str:
+    """'10.0 Hz', or '–' when the rate is unknown (fewer than 2 messages)."""
+    if rate is None:
+        return "–"
+    return f"{rate:.1f} Hz"
 
 
 def format_time_range(start: float, end: float) -> str:
@@ -47,9 +57,10 @@ class BagApp(App):
     }
     """
 
-    def __init__(self, info: BagInfo) -> None:
+    def __init__(self, info: BagInfo, topic_times: dict[str, np.ndarray]) -> None:
         super().__init__()
         self.info = info
+        self.topic_times = topic_times  # message times per topic, from the index
 
     def compose(self) -> ComposeResult:
         """Create the widgets, top to bottom, in the order they appear on screen."""
@@ -79,6 +90,7 @@ class BagApp(App):
             Text("Rate", justify="right"),
         )
         for topic in self.info.topics:
-            count = Text(str(topic.count), justify="right")
-            rate = Text(f"{topic.rate:.1f} Hz", justify="right")
-            table.add_row(topic.name, topic.msgtype, count, rate)
+            rate = precise_rate(self.topic_times[topic.name])
+            count_cell = Text(str(topic.count), justify="right")
+            rate_cell = Text(format_rate(rate), justify="right")
+            table.add_row(topic.name, topic.msgtype, count_cell, rate_cell)

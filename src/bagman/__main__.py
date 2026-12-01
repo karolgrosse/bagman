@@ -1,7 +1,7 @@
 """Command line entry point: `bagman <bag>` (or `python -m bagman <bag>`).
 
-Checks the argument, reads the bag overview, then opens the Textual app. Errors are
-reported here, on the normal terminal, before the app takes over the screen.
+Checks the argument, reads the bag overview and message times, then opens the app.
+Errors are reported here, on the normal terminal, before the app takes over the screen.
 """
 
 import argparse
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from bagman.app import BagApp
-from bagman.bagdata import BagError, read_bag_info
+from bagman.bagdata import BagError, read_bag_info, read_topic_times
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,10 +39,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         info = read_bag_info(path)
+        topic_times = read_topic_times(path)
     except BagError as error:
         parser.error(str(error))
 
-    BagApp(info).run()
+    BagApp(info, topic_times).run()
     return 0
 
 

@@ -8,7 +8,6 @@ from conftest import CMD_VEL_COUNT_PER_PUBLISHER, NS, ODOM_COUNT, START_NS
 
 from bagman.bagdata import (
     BagError,
-    approximate_rate,
     is_sim_time,
     read_bag_info,
     read_topic_times,
@@ -20,15 +19,6 @@ from bagman.bagdata import (
 
 def test_short_msgtype_removes_msg_part():
     assert short_msgtype("nav_msgs/msg/Odometry") == "nav_msgs/Odometry"
-
-
-def test_approximate_rate():
-    assert approximate_rate(count=100, duration=10.0) == 10.0
-
-
-def test_approximate_rate_zero_duration_is_zero():
-    # A bag with a single message has duration 0; that must not crash.
-    assert approximate_rate(count=1, duration=0.0) == 0.0
 
 
 def test_is_sim_time():
@@ -55,12 +45,10 @@ def test_topics_sorted_with_short_types(synthetic_bag):
     assert types == ["geometry_msgs/Twist", "nav_msgs/Odometry"]
 
 
-def test_odom_count_and_rate(synthetic_bag):
+def test_odom_count(synthetic_bag):
     info = read_bag_info(synthetic_bag)
     odom = info.topics[1]
     assert odom.count == ODOM_COUNT
-    # Approximate rate = 100 messages / 9.9 s, slightly above the true 10 Hz.
-    assert odom.rate == pytest.approx(ODOM_COUNT / 9.9)
 
 
 def test_two_publishers_are_merged_into_one_topic(synthetic_bag):
