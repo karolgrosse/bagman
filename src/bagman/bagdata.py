@@ -8,9 +8,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rosbags.interfaces import Connection
-from rosbags.rosbag1 import Reader
+from rosbags.rosbag1 import Reader, ReaderError
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
+
+# 2000-01-01 00:00 UTC as Unix time. Real recordings are later than this; Gazebo
+# recordings count seconds from simulator start, so they are far below it.
+SIM_TIME_LIMIT = 946_684_800.0
+
+
+class BagError(Exception):
+    """The file could not be read as a ROS 1 bag.
+
+    Raised instead of rosbags' own error, so other modules don't need rosbags.
+    """
 
 
 @dataclass
@@ -75,13 +86,21 @@ def merge_topics(connections: list[Connection], duration: float) -> list[TopicIn
     return topics
 
 
+def is_sim_time(seconds: float) -> bool:
+    """True if a timestamp looks like simulator time rather than a real date."""
+    return seconds < SIM_TIME_LIMIT
+
+
 def read_bag_info(path: Path) -> BagInfo:
     """Read the duration and the topic list of a bag, without reading any messages."""
-    with Reader(path) as reader:
-        start = reader.start_time / NANOSECONDS_PER_SECOND
-        end = reader.end_time / NANOSECONDS_PER_SECOND
-        duration = end - start
-        # Must happen inside the `with`: closing the reader empties its connections.
-        topics = merge_topics(reader.connections, duration)
+    try:
+        with Reader(path) as reader:
+            start = reader.start_time / NANOSECONDS_PER_SECOND
+            end = reader.end_time / NANOSECONDS_PER_SECOND
+            duration = end - start
+            # Must happen inside the `with`: closing the reader empties connections.
+            topics = merge_topics(reader.connections, duration)
+    except ReaderError as error:
+        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 
     return BagInfo(path, start, end, duration, topics)

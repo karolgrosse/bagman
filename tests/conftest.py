@@ -1,0 +1,91 @@
+"""Shared test fixtures: small synthetic bags with known content.
+
+pytest loads this file automatically; any test can ask for a fixture by naming it as
+a function argument (e.g. `def test_x(synthetic_bag): ...`).
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from rosbags.rosbag1 import Writer
+from rosbags.typesys import Stores, get_typestore
+
+# Message classes for ROS 1 (Noetic) types; Melodic's are the same for these.
+TYPESTORE = get_typestore(Stores.ROS1_NOETIC)
+Header = TYPESTORE.types["std_msgs/msg/Header"]
+Time = TYPESTORE.types["builtin_interfaces/msg/Time"]
+Odometry = TYPESTORE.types["nav_msgs/msg/Odometry"]
+PoseWithCovariance = TYPESTORE.types["geometry_msgs/msg/PoseWithCovariance"]
+TwistWithCovariance = TYPESTORE.types["geometry_msgs/msg/TwistWithCovariance"]
+Pose = TYPESTORE.types["geometry_msgs/msg/Pose"]
+Point = TYPESTORE.types["geometry_msgs/msg/Point"]
+Quaternion = TYPESTORE.types["geometry_msgs/msg/Quaternion"]
+Twist = TYPESTORE.types["geometry_msgs/msg/Twist"]
+Vector3 = TYPESTORE.types["geometry_msgs/msg/Vector3"]
+
+NS = 1_000_000_000  # nanoseconds per second
+
+# The synthetic bag starts at a real date (14 Nov 2023), so it is not sim time.
+START_NS = 1_700_000_000 * NS
+
+# Known content, used by the tests to check exact answers.
+ODOM_COUNT = 100  # 10 Hz for 10 s: messages at 0.0, 0.1, ... 9.9 s
+ODOM_PERIOD_NS = NS // 10
+CMD_VEL_COUNT_PER_PUBLISHER = 5  # two publishers on /cmd_vel, 5 messages each
+
+
+def make_odometry(seq: int, stamp_ns: int, speed: float) -> Odometry:
+    """An Odometry message at the origin, driving forward at `speed` m/s."""
+    stamp = Time(sec=stamp_ns // NS, nanosec=stamp_ns % NS)
+    zero = Vector3(x=0.0, y=0.0, z=0.0)
+    pose = Pose(
+        position=Point(x=0.0, y=0.0, z=0.0),
+        orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0),
+    )
+    twist = Twist(linear=Vector3(x=speed, y=0.0, z=0.0), angular=zero)
+    return Odometry(
+        header=Header(seq=seq, stamp=stamp, frame_id="odom"),
+        child_frame_id="base_link",
+        pose=PoseWithCovariance(pose=pose, covariance=np.zeros(36)),
+        twist=TwistWithCovariance(twist=twist, covariance=np.zeros(36)),
+    )
+
+
+def make_twist(speed: float) -> Twist:
+    """A velocity command: drive forward at `speed` m/s."""
+    zero = Vector3(x=0.0, y=0.0, z=0.0)
+    return Twist(linear=Vector3(x=speed, y=0.0, z=0.0), angular=zero)
+
+
+@pytest.fixture
+def synthetic_bag(tmp_path: Path) -> Path:
+    """A small bag: /odom at 10 Hz for 10 s, and /cmd_vel from two publishers.
+
+    `tmp_path` is a built-in pytest fixture: a fresh empty folder for each test,
+    deleted automatically later.
+    """
+    path = tmp_path / "synthetic.bag"
+    with Writer(path) as writer:
+        odom = writer.add_connection(
+            "/odom", Odometry.__msgtype__, typestore=TYPESTORE, callerid="/robot"
+        )
+        # Two connections with the same topic name = two publishers on /cmd_vel.
+        cmd_teleop = writer.add_connection(
+            "/cmd_vel", Twist.__msgtype__, typestore=TYPESTORE, callerid="/teleop"
+        )
+        cmd_planner = writer.add_connection(
+            "/cmd_vel", Twist.__msgtype__, typestore=TYPESTORE, callerid="/planner"
+        )
+
+        for i in range(ODOM_COUNT):
+            t = START_NS + i * ODOM_PERIOD_NS
+            msg = make_odometry(seq=i, stamp_ns=t, speed=0.3)
+            writer.write(odom, t, TYPESTORE.serialize_ros1(msg, Odometry.__msgtype__))
+
+        for i in range(CMD_VEL_COUNT_PER_PUBLISHER):
+            t = START_NS + i * 2 * NS  # at 0, 2, 4, 6, 8 s
+            data = TYPESTORE.serialize_ros1(make_twist(0.3), Twist.__msgtype__)
+            writer.write(cmd_teleop, t, data)
+            writer.write(cmd_planner, t + NS, data)  # at 1, 3, 5, 7, 9 s
+    return path
