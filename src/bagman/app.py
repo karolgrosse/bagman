@@ -1,0 +1,77 @@
+"""The Textual app: shows one bag's overview (file, duration, topics table).
+
+This module only displays data; it gets a ready-made BagInfo and never reads bags.
+"""
+
+from datetime import datetime
+
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.widgets import DataTable, Footer, Header, Static
+
+from bagman.bagdata import BagInfo, is_sim_time
+
+
+def format_time_range(start: float, end: float) -> str:
+    """'sim time 88.5 s → 222.4 s' for Gazebo bags, local date and time otherwise."""
+    if is_sim_time(start):
+        return f"sim time {start:.1f} s → {end:.1f} s"
+    start_text = datetime.fromtimestamp(start).strftime("%Y-%m-%d %H:%M:%S")
+    end_text = datetime.fromtimestamp(end).strftime("%H:%M:%S")
+    return f"{start_text} → {end_text}"
+
+
+class BagApp(App):
+    """Overview of a single bag."""
+
+    TITLE = "bagman"
+
+    # Key bindings: (key, action, label shown in the footer).
+    # "quit" is an action every Textual App already has.
+    BINDINGS = [("q", "quit", "Quit")]
+
+    # Styling, written in Textual's CSS. `#name` targets the widget with id="name".
+    CSS = """
+    #filename {
+        text-style: bold;
+        padding: 0 1;
+    }
+    #times {
+        padding: 0 1 1 1;
+    }
+    #topics {
+        height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
+    }
+    """
+
+    def __init__(self, info: BagInfo) -> None:
+        super().__init__()
+        self.info = info
+
+    def compose(self) -> ComposeResult:
+        """Create the widgets, top to bottom, in the order they appear on screen."""
+        duration_line = (
+            f"Duration {self.info.duration:.1f} s · "
+            f"{format_time_range(self.info.start, self.info.end)}"
+        )
+        yield Header()
+        yield Static(self.info.path.name, id="filename")
+        yield Static(duration_line, id="times")
+        yield DataTable(id="topics", cursor_type="row")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        """Fill the topics table. Textual calls this once the widgets exist."""
+        table = self.query_one("#topics", DataTable)
+        # Text(..., justify="right") right-aligns a cell; used for number columns
+        # so the digits line up, and for their headers so they sit above the numbers.
+        table.add_columns(
+            "Topic",
+            "Type",
+            Text("Messages", justify="right"),
+            Text("Rate", justify="right"),
+        )
+        for topic in self.info.topics:
+            count = Text(str(topic.count), justify="right")
+            rate = Text(f"{topic.rate:.1f} Hz", justify="right")
+            table.add_row(topic.name, topic.msgtype, count, rate)

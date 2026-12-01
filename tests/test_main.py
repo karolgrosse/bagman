@@ -1,31 +1,14 @@
-"""Tests for the command line (__main__.py)."""
+"""Tests for the command line (__main__.py): the error cases.
+
+A valid bag opens the full-screen app, which is tested in test_app.py instead.
+`capsys` is a built-in pytest fixture that captures what the code prints.
+"""
 
 from pathlib import Path
 
 import pytest
 
-from bagman.__main__ import format_time_range, main
-
-
-def test_sim_time_range():
-    assert format_time_range(88.53, 222.37) == "sim time 88.5 s → 222.4 s"
-
-
-def test_real_time_range_shows_a_date():
-    text = format_time_range(1_700_000_000.0, 1_700_000_009.9)
-    assert "sim time" not in text
-    assert text.startswith("2023-11-")  # exact day/hour depend on the time zone
-
-
-def test_prints_overview(synthetic_bag, capsys):
-    # `capsys` is a built-in pytest fixture that captures what the code prints.
-    exit_code = main([str(synthetic_bag)])
-    output = capsys.readouterr().out
-    assert exit_code == 0
-    assert "synthetic.bag" in output
-    assert "Duration 9.9 s" in output
-    assert "/odom" in output
-    assert "nav_msgs/Odometry" in output
+from bagman.__main__ import main
 
 
 def test_missing_file_is_an_error(tmp_path: Path, capsys):
