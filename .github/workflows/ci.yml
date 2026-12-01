@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # Install uv. Later steps read .python-version, so uv fetches Python 3.12.
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       # Install exactly what uv.lock lists; fail if the lock file is out of date.
       - name: Install dependencies
