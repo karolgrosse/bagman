@@ -7,6 +7,7 @@ and other bag formats could be added here later.
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from rosbags.interfaces import Connection
 from rosbags.rosbag1 import Reader, ReaderError
 
@@ -104,3 +105,32 @@ def read_bag_info(path: Path) -> BagInfo:
         raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 
     return BagInfo(path, start, end, duration, topics)
+
+
+def read_topic_times(path: Path) -> dict[str, np.ndarray]:
+    """The receive time of every message, per topic, in seconds, sorted.
+
+    Comes from the bag's index (a list of "message at time T is stored at position P"
+    entries), not from the messages themselves, so it is fast even for big bags.
+    Uses rosbags' `reader.indexes`, which is not documented API; if a rosbags update
+    renames it, test_bagdata.py fails right away.
+    """
+    times_ns: dict[str, list[int]] = {}
+    try:
+        with Reader(path) as reader:
+            for connection in reader.connections:
+                topic = connection.topic
+                if topic not in times_ns:
+                    times_ns[topic] = []
+                # One index entry per message of this connection (= publisher).
+                for entry in reader.indexes[connection.id]:
+                    times_ns[topic].append(entry.time)
+    except ReaderError as error:
+        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
+
+    times: dict[str, np.ndarray] = {}
+    for topic, stamps in times_ns.items():
+        # Several publishers on one topic are interleaved in time, so sort.
+        # Dividing an int array by an int gives a float array (in seconds).
+        times[topic] = np.sort(np.array(stamps)) / NANOSECONDS_PER_SECOND
+    return times
