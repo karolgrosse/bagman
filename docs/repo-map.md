@@ -20,9 +20,9 @@ bagman/
 │   └── bagman/
 │       ├── __init__.py   Marks the folder as the `bagman` package (empty for now)
 │       ├── __main__.py   Command line entry point (`bagman <bag>`); opens the app
-│       ├── app.py        Textual app: file name, duration, topics table
+│       ├── app.py        Textual app: summary box, topics table, rate graph
 │       ├── bagdata.py    All bag reading: overview, message timestamps per topic
-│       └── summary.py    Run summary maths on numpy arrays (rates, rate over time)
+│       └── summary.py    Run summary maths on numpy arrays (rates, rate over time, downsampling)
 └── tests/
     ├── conftest.py       Fixtures: builds a small synthetic bag with known content
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)

@@ -41,3 +41,18 @@ def rate_over_time(
     # np.histogram counts how many times fall between each pair of edges.
     counts, _ = np.histogram(times, bins=edges)
     return counts / bucket
+
+
+def downsample_max(values: np.ndarray, width: int) -> np.ndarray:
+    """Shrink `values` to at most `width` numbers, keeping the maximum of each group.
+
+    Used to fit a long series into a few screen characters. Taking the maximum (not
+    the average) means a short burst still shows up; a gap shows only if the whole
+    group is empty.
+    Example: [1, 5, 2, 0, 0, 3] to width 3 → groups [1, 5], [2, 0], [0, 3] → [5, 2, 3].
+    """
+    if len(values) <= width:
+        return values
+    # np.array_split cuts the array into `width` groups of (nearly) equal size.
+    groups = np.array_split(values, width)
+    return np.array([group.max() for group in groups])

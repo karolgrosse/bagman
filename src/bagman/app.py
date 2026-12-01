@@ -1,18 +1,25 @@
-"""The Textual app: shows one bag's overview (file, duration, topics table).
+"""The Textual app: one bag's overview in boxes (summary, topics, rate graph).
 
 This module only displays data: it gets ready-made data from bagdata.py, asks
 summary.py for the numbers, and never reads bags itself.
 """
 
+import math
 from datetime import datetime
 
 import numpy as np
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.containers import Vertical
+from textual.widgets import DataTable, Footer, Header, Sparkline, Static
 
 from bagman.bagdata import BagInfo, is_sim_time
-from bagman.summary import precise_rate
+from bagman.summary import downsample_max, precise_rate, rate_over_time
+
+# Characters for the text sparkline, from lowest to highest bar.
+SPARK_CHARS = "▁▂▃▄▅▆▇█"
+# How many characters wide the sparkline column in the topics table is.
+SPARK_WIDTH = 24
 
 
 def format_rate(rate: float | None) -> str:
@@ -31,6 +38,24 @@ def format_time_range(start: float, end: float) -> str:
     return f"{start_text} → {end_text}"
 
 
+def text_sparkline(values: np.ndarray) -> str:
+    """One character per value: '▁' (low) … '█' (the topic's own maximum).
+
+    Zero is a space, so a gap (no messages at all) stands out as a hole.
+    Each topic is scaled to its own maximum: the shape matters, not the height.
+    """
+    peak = values.max() if len(values) > 0 else 0.0
+    chars = []
+    for value in values:
+        if value <= 0 or peak <= 0:
+            chars.append(" ")
+        else:
+            # value / peak is in (0, 1]; times 8 and rounded up gives 1..8.
+            level = math.ceil(value / peak * len(SPARK_CHARS))
+            chars.append(SPARK_CHARS[level - 1])
+    return "".join(chars)
+
+
 class BagApp(App):
     """Overview of a single bag."""
 
@@ -43,17 +68,30 @@ class BagApp(App):
     # "quit" is an action every Textual App already has.
     BINDINGS = [("q", "quit", "Quit")]
 
-    # Styling, written in Textual's CSS. `#name` targets the widget with id="name".
+    # Styling, written in Textual's CSS (see docs/textual-styling.md).
+    # `#name` targets the widget with id="name"; `.name` targets class="name".
     CSS = """
-    #filename {
-        text-style: bold;
+    /* Every box: rounded border, a gap around it, a little room inside. */
+    HeaderIcon { display: none; }
+    .box {
+        border: round $primary;
+        margin: 1 1 0 1;  /* top right bottom left: gaps between boxes */
         padding: 0 1;
     }
-    #times {
-        padding: 0 1 1 1;
+    #summary {
+        height: auto;  /* as tall as its content */
+    }
+    #filename {
+        text-style: bold;
     }
     #topics {
         height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
+    }
+    #rate-graph {
+        height: 8;  /* 6 rows of bars + 2 for the border */
+        /* All four sides: in Textual, `margin-bottom: 1` here would reset the
+           other sides from .box to 0. */
+        margin: 1 1 1 1;
     }
     """
 
@@ -61,6 +99,10 @@ class BagApp(App):
         super().__init__()
         self.info = info
         self.topic_times = topic_times  # message times per topic, from the index
+        # Rate in each 1 s bucket of the bag, per topic: the data for the sparklines.
+        self.topic_rates: dict[str, np.ndarray] = {}
+        for name, times in topic_times.items():
+            self.topic_rates[name] = rate_over_time(times, info.start, info.end)
 
     def compose(self) -> ComposeResult:
         """Create the widgets, top to bottom, in the order they appear on screen."""
@@ -69,16 +111,22 @@ class BagApp(App):
             f"{format_time_range(self.info.start, self.info.end)}"
         )
         yield Header()
-        yield Static(self.info.path.name, id="filename")
-        yield Static(duration_line, id="times")
-        yield DataTable(id="topics", cursor_type="row")
+        # `with` puts the widgets yielded inside it into the container.
+        with Vertical(id="summary", classes="box"):
+            yield Static(self.info.path.name, id="filename")
+            yield Static(duration_line, id="times")
+        yield DataTable(id="topics", classes="box", cursor_type="row")
+        yield Sparkline([], id="rate-graph", classes="box", summary_function=max)
         yield Footer()
 
     def on_mount(self) -> None:
-        """Set the theme and fill the topics table. Called once the widgets exist."""
+        """Set the theme, box titles, and fill the table. Runs once widgets exist."""
         # "ansi-dark" uses the terminal's own 16 colours instead of Textual's palette,
         # so bagman looks like the rest of the user's terminal (like htop does).
         self.theme = "ansi-dark"
+
+        self.query_one("#summary").border_title = "Summary"
+        self.query_one("#topics").border_title = "Topics"
 
         table = self.query_one("#topics", DataTable)
         # Text(..., justify="right") right-aligns a cell; used for number columns
@@ -88,9 +136,35 @@ class BagApp(App):
             "Type",
             Text("Messages", justify="right"),
             Text("Rate", justify="right"),
+            "Rate over time",
         )
         for topic in self.info.topics:
             rate = precise_rate(self.topic_times[topic.name])
-            count_cell = Text(str(topic.count), justify="right")
-            rate_cell = Text(format_rate(rate), justify="right")
-            table.add_row(topic.name, topic.msgtype, count_cell, rate_cell)
+            small_rates = downsample_max(self.topic_rates[topic.name], SPARK_WIDTH)
+            table.add_row(
+                topic.name,
+                topic.msgtype,
+                Text(str(topic.count), justify="right"),
+                Text(format_rate(rate), justify="right"),
+                text_sparkline(small_rates),
+                key=topic.name,  # lets us find out which topic a row belongs to
+            )
+
+        if self.info.topics:
+            self.show_rate_graph(self.info.topics[0].name)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        """When the table's cursor moves to a row, graph that row's topic.
+
+        Textual calls `on_<widget>_<message>` methods automatically: here, the
+        DataTable's RowHighlighted message.
+        """
+        self.show_rate_graph(event.row_key.value)
+
+    def show_rate_graph(self, topic: str) -> None:
+        """Show one topic's rate over time in the big sparkline box."""
+        rates = self.topic_rates[topic]
+        graph = self.query_one("#rate-graph", Sparkline)
+        graph.data = list(rates)
+        graph.border_title = f"Rate over time · {topic}"
+        graph.border_subtitle = f"peak {rates.max():.1f} Hz" if len(rates) else ""
