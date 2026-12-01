@@ -1,0 +1,29 @@
+# CI: on every push and pull request: lint, check formatting, and run the tests.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest # a fresh Linux machine for every run
+    steps:
+      # Copy the repository's code onto the machine.
+      - uses: actions/checkout@v7
+
+      # Install uv. Later steps read .python-version, so uv fetches Python 3.12.
+      - uses: astral-sh/setup-uv@v10
+
+      # Install exactly what uv.lock lists; fail if the lock file is out of date.
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Check formatting
+        run: uv run ruff format --check
+
+      - name: Run tests
+        run: uv run pytest

@@ -1,5 +1,7 @@
 # bagman
 
+[![CI](https://github.com/karolgrosse/bagman/actions/workflows/ci.yml/badge.svg)](https://github.com/karolgrosse/bagman/actions/workflows/ci.yml)
+
 A terminal tool for evaluating robot test runs from ROS 1 `.bag` recordings.
 
 It aims to answer three questions:

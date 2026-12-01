@@ -30,5 +30,12 @@ ignore = ["RUF012"]
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
 ]
+
+[tool.pytest.ini_options]
+# pytest-asyncio "auto" mode: any `async def test_...` is run automatically.
+asyncio_mode = "auto"
+# Each test gets its own fresh event loop (pytest-asyncio warns if this isn't set).
+asyncio_default_fixture_loop_scope = "function"

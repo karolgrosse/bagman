@@ -26,6 +26,9 @@ class BagApp(App):
 
     TITLE = "bagman"
 
+    # No command palette (Ctrl+P): not needed yet, and Ctrl+P clashes with VS Code.
+    ENABLE_COMMAND_PALETTE = False
+
     # Key bindings: (key, action, label shown in the footer).
     # "quit" is an action every Textual App already has.
     BINDINGS = [("q", "quit", "Quit")]
@@ -61,7 +64,11 @@ class BagApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        """Fill the topics table. Textual calls this once the widgets exist."""
+        """Set the theme and fill the topics table. Called once the widgets exist."""
+        # "ansi-dark" uses the terminal's own 16 colours instead of Textual's palette,
+        # so bagman looks like the rest of the user's terminal (like htop does).
+        self.theme = "ansi-dark"
+
         table = self.query_one("#topics", DataTable)
         # Text(..., justify="right") right-aligns a cell; used for number columns
         # so the digits line up, and for their headers so they sit above the numbers.

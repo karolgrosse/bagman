@@ -19,11 +19,15 @@ bagman/
 │       ├── __main__.py   Command line entry point (`bagman <bag>`); opens the app
 │       ├── app.py        Textual app: file name, duration, topics table
 │       └── bagdata.py    All bag reading: bag overview (duration, topics, rates)
-└── tests/
+├── tests/
     ├── conftest.py       Fixtures: builds a small synthetic bag with known content
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)
     ├── test_bagdata.py   Tests for bagdata.py
     └── test_main.py      Tests for the command line (output and error cases)
+├── .github/
+    └── workflows/
+        └── ci.yml        GitHub Actions: ruff + pytest on every push and PR
+
 ```
 
 Not in git:
