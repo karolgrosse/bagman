@@ -39,3 +39,7 @@ dev = [
 asyncio_mode = "auto"
 # Each test gets its own fresh event loop (pytest-asyncio warns if this isn't set).
 asyncio_default_fixture_loop_scope = "function"
+# Only load the plugins we name. Without this, pytest loads every plugin it can find,
+# including ROS 2's (launch_testing, ament_*) when ROS is sourced in the shell, and
+# those crash on import. "-p asyncio" loads pytest-asyncio by its plugin name.
+addopts = ["--disable-plugin-autoload", "-p", "asyncio"]

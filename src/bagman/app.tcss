@@ -1,0 +1,34 @@
+/* Styling for BagApp, in Textual's CSS (see docs/textual-styling.md).
+   `#name` targets the widget with id="name"; `.name` targets class="name".
+   Live reload while editing: TEXTUAL_DEBUG=1 uv run bagman <bag> */
+
+/* Hide the icon in the top-left corner of the header. */
+HeaderIcon {
+    display: none;
+}
+
+/* Every box: rounded border, a gap around it, a little room inside. */
+.box {
+    border: round $primary;
+    margin: 1 1 0 1;  /* top right bottom left: gaps between boxes */
+    padding: 0 1;
+}
+
+#summary {
+    height: auto;  /* as tall as its content */
+}
+
+#filename {
+    text-style: bold;
+}
+
+#topics {
+    height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
+}
+
+#rate-graph {
+    height: 8;  /* 6 rows of bars + 2 for the border */
+    /* All four sides: in Textual, `margin-bottom: 1` here would reset the
+       other sides from .box to 0. */
+    margin: 1 1 1 1;
+}

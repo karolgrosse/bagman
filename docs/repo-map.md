@@ -21,6 +21,7 @@ bagman/
 │       ├── __init__.py   Marks the folder as the `bagman` package (empty for now)
 │       ├── __main__.py   Command line entry point (`bagman <bag>`); opens the app
 │       ├── app.py        Textual app: summary box, topics table, rate graph
+│       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
 │       ├── bagdata.py    All bag reading: overview, message timestamps per topic
 │       └── summary.py    Run summary maths on numpy arrays (rates, rate over time, downsampling)
 └── tests/

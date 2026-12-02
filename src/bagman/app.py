@@ -68,32 +68,10 @@ class BagApp(App):
     # "quit" is an action every Textual App already has.
     BINDINGS = [("q", "quit", "Quit")]
 
-    # Styling, written in Textual's CSS (see docs/textual-styling.md).
-    # `#name` targets the widget with id="name"; `.name` targets class="name".
-    CSS = """
-    /* Every box: rounded border, a gap around it, a little room inside. */
-    HeaderIcon { display: none; }
-    .box {
-        border: round $primary;
-        margin: 1 1 0 1;  /* top right bottom left: gaps between boxes */
-        padding: 0 1;
-    }
-    #summary {
-        height: auto;  /* as tall as its content */
-    }
-    #filename {
-        text-style: bold;
-    }
-    #topics {
-        height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
-    }
-    #rate-graph {
-        height: 8;  /* 6 rows of bars + 2 for the border */
-        /* All four sides: in Textual, `margin-bottom: 1` here would reset the
-           other sides from .box to 0. */
-        margin: 1 1 1 1;
-    }
-    """
+    # Styling lives in app.tcss, next to this file (Textual finds it relative to
+    # this module). A separate file lets Textual reload styles live while you edit
+    # them: run with TEXTUAL_DEBUG=1.
+    CSS_PATH = "app.tcss"
 
     def __init__(self, info: BagInfo, topic_times: dict[str, np.ndarray]) -> None:
         super().__init__()
