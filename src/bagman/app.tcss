@@ -32,11 +32,12 @@ HeaderIcon {
 }
 
 #topics {
-    height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
+    height: 1fr;  /* share the remaining space with the graph; the table scrolls */
 }
 
 #rate-graph {
-    height: 8;  /* 6 rows of bars + 2 for the border */
+    height: 1fr;  /* the same share as the topics table */
+    min-height: 10;  /* below this the plot's axes leave no room for the line */
     /* All four sides: in Textual, `margin-bottom: 1` here would reset the
        other sides from .box to 0. */
     margin: 1 1 1 1;

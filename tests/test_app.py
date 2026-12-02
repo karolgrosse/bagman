@@ -122,8 +122,8 @@ async def test_rate_graph_starts_on_the_first_topic(synthetic_bag):
     app = make_app(synthetic_bag)
     async with app.run_test():
         graph = app.query_one("#rate-graph")
-        assert graph.border_title == "Rate over time · /cmd_vel"
-        assert graph.data == [1.0] * 10  # 1 message in each of the 10 seconds
+        assert graph.border_title == "Rate (Hz) over time (s) · /cmd_vel"
+        assert graph.border_subtitle == "peak 1.0 Hz"  # 1 message in each second
 
 
 async def test_moving_the_cursor_changes_the_rate_graph(synthetic_bag):
@@ -131,8 +131,8 @@ async def test_moving_the_cursor_changes_the_rate_graph(synthetic_bag):
     async with app.run_test() as pilot:
         await pilot.press("down")  # cursor from /cmd_vel to /odom
         graph = app.query_one("#rate-graph")
-        assert graph.border_title == "Rate over time · /odom"
-        assert graph.border_subtitle == "min 10.0 · peak 10.0 Hz"
+        assert graph.border_title == "Rate (Hz) over time (s) · /odom"
+        assert graph.border_subtitle == "peak 10.0 Hz"
 
 
 # --- odometry line ---------------------------------------------------------------

@@ -10,6 +10,7 @@ dependencies = [
     "numpy>=2.5.5",
     "rosbags>=0.11.11",
     "textual>=8.2.8",
+    "textual-plotext>=1.0.1",
 ]
 
 [project.scripts]

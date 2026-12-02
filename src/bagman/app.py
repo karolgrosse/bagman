@@ -13,8 +13,9 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
 from textual.timer import Timer
-from textual.widgets import DataTable, Footer, Header, Sparkline, Static
+from textual.widgets import DataTable, Footer, Header, Static
 from textual.worker import get_current_worker
+from textual_plotext import PlotextPlot
 
 from bagman.bagdata import BagError, BagInfo, TopicInfo, is_sim_time, read_odometry
 from bagman.summary import (
@@ -119,7 +120,7 @@ class BagApp(App):
             yield Static(duration_line, id="times")
             yield Static("", id="odometry")  # filled in on_mount / by the worker
         yield DataTable(id="topics", classes="box", cursor_type="row")
-        yield Sparkline([], id="rate-graph", classes="box", summary_function=max)
+        yield PlotextPlot(id="rate-graph", classes="box")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -130,6 +131,12 @@ class BagApp(App):
 
         self.query_one("#summary").border_title = "Summary"
         self.query_one("#topics").border_title = "Topics"
+
+        graph = self.query_one("#rate-graph", PlotextPlot)
+        # Plotext's "clear" theme uses the terminal's default colours (no RGB), so
+        # the plot fits the ansi-dark theme. The line colour is set in show_rate_graph.
+        # No axis labels: the units are in the box title, which saves a row.
+        graph.theme = "clear"
 
         table = self.query_one("#topics", DataTable)
         # Text(..., justify="right") right-aligns a cell; used for number columns
@@ -259,14 +266,19 @@ class BagApp(App):
         self.show_rate_graph(event.row_key.value)
 
     def show_rate_graph(self, topic: str) -> None:
-        """Show one topic's rate over time in the big sparkline box."""
+        """Plot one topic's rate over time (one point per 1 s bucket) as a line."""
         rates = self.topic_rates[topic]
-        graph = self.query_one("#rate-graph", Sparkline)
-        graph.data = list(rates)
-        graph.border_title = f"Rate over time · {topic}"
-        # Textual's Sparkline draws from the lowest to the highest value, not from 0,
-        # so the subtitle states that range.
-        if len(rates) > 0:
-            graph.border_subtitle = f"min {rates.min():.1f} · peak {rates.max():.1f} Hz"
-        else:
-            graph.border_subtitle = ""
+        # Seconds since the bag's start: 0, 1, 2, ... (the start of each bucket).
+        seconds = np.arange(len(rates))
+        peak = rates.max() if len(rates) > 0 else 0.0
+
+        graph = self.query_one("#rate-graph", PlotextPlot)
+        plt = graph.plt  # plotext's plotting functions, drawing into this widget
+        plt.clear_data()  # remove the previous topic's line, keep labels and theme
+        plt.plot(seconds, rates, color="blue")
+        # Always start the Hz axis at 0, so the line's height means something.
+        plt.ylim(0, max(peak, 1.0) * 1.1)
+        graph.refresh()  # plotext doesn't know the widget; ask Textual to redraw
+
+        graph.border_title = f"Rate (Hz) over time (s) · {topic}"
+        graph.border_subtitle = f"peak {peak:.1f} Hz"
