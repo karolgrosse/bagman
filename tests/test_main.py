@@ -33,3 +33,17 @@ def test_not_a_bag_is_an_error(tmp_path: Path, capsys):
         main([str(not_a_bag)])
     assert exit_info.value.code == 2
     assert "not a readable ROS 1 bag" in capsys.readouterr().err
+
+
+def test_odom_topic_that_does_not_exist_is_an_error(odometry_bag, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([str(odometry_bag), "--odom", "/pose"])
+    assert exit_info.value.code == 2
+    assert "--odom /pose: no nav_msgs/Odometry topic" in capsys.readouterr().err
+
+
+def test_odom_topic_of_the_wrong_type_is_an_error(synthetic_bag, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([str(synthetic_bag), "--odom", "/cmd_vel"])
+    assert exit_info.value.code == 2
+    assert "--odom /cmd_vel: no nav_msgs/Odometry topic" in capsys.readouterr().err

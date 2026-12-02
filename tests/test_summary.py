@@ -2,9 +2,8 @@
 
 import numpy as np
 import pytest
-from conftest import NS, START_NS
 
-from bagman.bagdata import OdometryData, read_bag_info, read_odometry, read_topic_times
+from bagman.bagdata import OdometryData, read_odometry
 from bagman.summary import (
     idle_time,
     odometry_summary,
@@ -68,24 +67,6 @@ def test_rate_over_time_includes_a_message_exactly_at_the_end():
 def test_rate_over_time_empty_topic_is_all_zeros():
     rates = rate_over_time(np.array([]), start=0.0, end=3.0)
     assert list(rates) == [0.0, 0.0, 0.0]
-
-
-# --- on the synthetic bag --------------------------------------------------------
-
-
-def test_synthetic_bag_rates(synthetic_bag):
-    times = read_topic_times(synthetic_bag)
-    assert precise_rate(times["/odom"]) == pytest.approx(10.0)  # 99 gaps / 9.9 s
-    assert precise_rate(times["/cmd_vel"]) == pytest.approx(1.0)  # 9 gaps / 9 s
-
-
-def test_synthetic_bag_odom_rate_over_time(synthetic_bag):
-    info = read_bag_info(synthetic_bag)
-    times = read_topic_times(synthetic_bag)
-    assert info.start == START_NS / NS
-    rates = rate_over_time(times["/odom"], info.start, info.end)
-    # 9.9 s → 10 one-second buckets, each holding 10 messages = 10 Hz.
-    assert rates == pytest.approx(np.full(10, 10.0))
 
 
 # --- path_length ---------------------------------------------------------------------

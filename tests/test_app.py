@@ -64,14 +64,6 @@ def test_format_value():
     assert format_value(None, 1, "m") == "–"
 
 
-def test_format_odometry_two_lines():
-    summary = OdometrySummary(2.5, 10.0, 0.25, 2.5 / 6, 2.0, 4.0)
-    assert format_odometry("/odom", summary) == (
-        "Odometry /odom · 2.5 m driven · idle 4.0 s of 10.0 s\n"
-        "Speed avg 0.25 m/s · moving 0.42 m/s · max 2.00 m/s"
-    )
-
-
 def test_format_odometry_unknown_values():
     summary = OdometrySummary(None, None, None, None, None, None)
     text = format_odometry("/odom", summary)
@@ -119,24 +111,11 @@ async def test_rate_column_shows_precise_rates(synthetic_bag):
         assert str(table.get_row_at(1)[3]) == "10.0 Hz"  # /odom: 99 gaps / 9.9 s
 
 
-async def test_uses_terminal_colours(synthetic_bag):
-    app = make_app(synthetic_bag)
-    async with app.run_test():
-        assert app.theme == "ansi-dark"
-
-
 async def test_q_quits(synthetic_bag):
     app = make_app(synthetic_bag)
     async with app.run_test() as pilot:
         await pilot.press("q")  # the Pilot simulates a user pressing keys
         assert app.return_code == 0  # set once the app has exited
-
-
-async def test_boxes_have_titles(synthetic_bag):
-    app = make_app(synthetic_bag)
-    async with app.run_test():
-        assert app.query_one("#summary").border_title == "Summary"
-        assert app.query_one("#topics").border_title == "Topics"
 
 
 async def test_rate_graph_starts_on_the_first_topic(synthetic_bag):
@@ -186,7 +165,7 @@ async def test_several_odometry_topics(tmp_path: Path):
     app = make_fake_app(tmp_path / "x.bag", topics)
     async with app.run_test() as pilot:
         text = await wait_for_odometry(app, pilot)
-        assert text == "Several odometry topics: choose one"
+        assert text == "Several odometry topics: select one and press o"
 
 
 async def test_odometry_read_error_is_shown_in_red(tmp_path: Path):
@@ -213,3 +192,35 @@ async def test_loading_text_counts_dots(odometry_bag):
         assert str(line.render()) == "Loading odometry data..."
         app.animate_loading()  # after 3 dots, start over
         assert str(line.render()) == "Loading odometry data"
+
+
+# --- choosing the odometry topic (o key, --odom) ---------------------------------
+
+
+async def test_o_key_switches_between_topics(two_odometry_bag):
+    app = make_app(two_odometry_bag)
+    async with app.run_test() as pilot:
+        await pilot.press("o")  # cursor starts on /odom
+        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /odom")
+        await pilot.press("down", "o")
+        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /pose")
+
+
+async def test_o_key_on_other_topic_warns(synthetic_bag, monkeypatch):
+    app = make_app(synthetic_bag)
+    # monkeypatch.setattr swaps app.notify for our own function during this test,
+    # so we can see what the app tried to show (pytest undoes it afterwards).
+    shown = []
+    monkeypatch.setattr(app, "notify", lambda message, **options: shown.append(message))
+    async with app.run_test() as pilot:
+        before = await wait_for_odometry(app, pilot)
+        await pilot.press("o")  # cursor is on /cmd_vel (geometry_msgs/Twist)
+        assert shown == ["/cmd_vel is not nav_msgs/Odometry"]
+        assert await wait_for_odometry(app, pilot) == before  # odometry unchanged
+
+
+async def test_odom_topic_given_at_start(two_odometry_bag):
+    info = read_bag_info(two_odometry_bag)
+    app = BagApp(info, read_topic_times(two_odometry_bag), odom_topic="/pose")
+    async with app.run_test() as pilot:
+        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /pose")

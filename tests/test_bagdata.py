@@ -50,25 +50,13 @@ def test_topics_sorted_with_short_types(synthetic_bag):
     types = [topic.msgtype for topic in info.topics]
     assert names == ["/cmd_vel", "/odom"]
     assert types == ["geometry_msgs/Twist", "nav_msgs/Odometry"]
-
-
-def test_odom_count(synthetic_bag):
-    info = read_bag_info(synthetic_bag)
-    odom = info.topics[1]
-    assert odom.count == ODOM_COUNT
+    assert info.topics[1].count == ODOM_COUNT
 
 
 def test_two_publishers_are_merged_into_one_topic(synthetic_bag):
     info = read_bag_info(synthetic_bag)
     cmd_vel = info.topics[0]
     assert cmd_vel.count == 2 * CMD_VEL_COUNT_PER_PUBLISHER
-
-
-def test_not_a_bag_raises_bag_error(tmp_path: Path):
-    not_a_bag = tmp_path / "notes.txt"
-    not_a_bag.write_text("hello")
-    with pytest.raises(BagError):
-        read_bag_info(not_a_bag)
 
 
 # --- message timestamps from the index ------------------------------------------
@@ -97,35 +85,20 @@ def test_two_publishers_times_are_merged_and_sorted(synthetic_bag):
     assert times["/cmd_vel"] == pytest.approx(expected, abs=1e-6)
 
 
-def test_topic_times_not_a_bag_raises_bag_error(tmp_path: Path):
-    not_a_bag = tmp_path / "notes.txt"
-    not_a_bag.write_text("hello")
-    with pytest.raises(BagError):
-        read_topic_times(not_a_bag)
-
-
 # --- odometry values (decoded messages) -------------------------------------------
 
 
-def test_odometry_times_follow_the_pattern(odometry_bag):
+def test_odometry_values_follow_the_pattern(odometry_bag):
     odom = read_odometry(odometry_bag, "/odom")
     start = START_NS / NS
-    expected = [start + t for t, x, y, vx, vy in ODOM_PATTERN]
     # 9 messages; none at 7 and 8 s (the gap).
-    assert odom.times == pytest.approx(expected, abs=1e-6)
-
-
-def test_odometry_positions(odometry_bag):
-    odom = read_odometry(odometry_bag, "/odom")
+    assert odom.times == pytest.approx(
+        [start + t for t, x, y, vx, vy in ODOM_PATTERN], abs=1e-6
+    )
     assert odom.x == pytest.approx([x for t, x, y, vx, vy in ODOM_PATTERN])
     assert odom.y == pytest.approx([y for t, x, y, vx, vy in ODOM_PATTERN])
-
-
-def test_odometry_speed_is_hypot_of_vx_and_vy(odometry_bag):
-    odom = read_odometry(odometry_bag, "/odom")
-    # The spike (2.0) and the diagonal drive: hypot(0.3, 0.4) = 0.5.
-    expected = [0.5, 0.5, 2.0, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
-    assert odom.speed == pytest.approx(expected)
+    # Speed is hypot(vx, vy): the spike (2.0) and the diagonal drive (0.3, 0.4) → 0.5.
+    assert odom.speed == pytest.approx([0.5, 0.5, 2.0, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5])
 
 
 def test_odometry_missing_topic_raises_bag_error(odometry_bag):
@@ -139,8 +112,16 @@ def test_odometry_wrong_type_raises_bag_error(synthetic_bag):
         read_odometry(synthetic_bag, "/cmd_vel")
 
 
-def test_odometry_not_a_bag_raises_bag_error(tmp_path: Path):
+# --- errors ----------------------------------------------------------------------
+
+
+def test_not_a_bag_raises_bag_error(tmp_path: Path):
+    """Every read function turns rosbags' error into our own BagError."""
     not_a_bag = tmp_path / "notes.txt"
     not_a_bag.write_text("hello")
+    with pytest.raises(BagError):
+        read_bag_info(not_a_bag)
+    with pytest.raises(BagError):
+        read_topic_times(not_a_bag)
     with pytest.raises(BagError):
         read_odometry(not_a_bag, "/odom")

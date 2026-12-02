@@ -108,17 +108,34 @@ def synthetic_bag(tmp_path: Path) -> Path:
     return path
 
 
+def write_odometry(writer: Writer, topic: str, scale: float = 1.0) -> None:
+    """Write ODOM_PATTERN on `topic`; positions and speeds are multiplied by `scale`."""
+    connection = writer.add_connection(
+        topic, Odometry.__msgtype__, typestore=TYPESTORE, callerid="/robot"
+    )
+    for seq, (t, x, y, vx, vy) in enumerate(ODOM_PATTERN):
+        stamp_ns = START_NS + t * NS
+        msg = make_odometry(
+            seq, stamp_ns, vx=vx * scale, vy=vy * scale, x=x * scale, y=y * scale
+        )
+        data = TYPESTORE.serialize_ros1(msg, Odometry.__msgtype__)
+        writer.write(connection, stamp_ns, data)
+
+
 @pytest.fixture
 def odometry_bag(tmp_path: Path) -> Path:
     """A bag with only /odom, following ODOM_PATTERN (drive, spike, stop, gap)."""
     path = tmp_path / "odometry.bag"
     with Writer(path) as writer:
-        odom = writer.add_connection(
-            "/odom", Odometry.__msgtype__, typestore=TYPESTORE, callerid="/robot"
-        )
-        for seq, (t, x, y, vx, vy) in enumerate(ODOM_PATTERN):
-            stamp_ns = START_NS + t * NS
-            msg = make_odometry(seq, stamp_ns, vx=vx, vy=vy, x=x, y=y)
-            data = TYPESTORE.serialize_ros1(msg, Odometry.__msgtype__)
-            writer.write(odom, stamp_ns, data)
+        write_odometry(writer, "/odom")
+    return path
+
+
+@pytest.fixture
+def two_odometry_bag(tmp_path: Path) -> Path:
+    """Two odometry topics: /odom (ODOM_PATTERN, 2.5 m) and /pose (twice as far, 5 m)."""
+    path = tmp_path / "two_odometry.bag"
+    with Writer(path) as writer:
+        write_odometry(writer, "/odom")
+        write_odometry(writer, "/pose", scale=2.0)
     return path
