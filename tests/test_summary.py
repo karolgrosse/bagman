@@ -6,7 +6,6 @@ from conftest import NS, START_NS
 
 from bagman.bagdata import OdometryData, read_bag_info, read_odometry, read_topic_times
 from bagman.summary import (
-    downsample_max,
     idle_time,
     odometry_summary,
     path_length,
@@ -69,25 +68,6 @@ def test_rate_over_time_includes_a_message_exactly_at_the_end():
 def test_rate_over_time_empty_topic_is_all_zeros():
     rates = rate_over_time(np.array([]), start=0.0, end=3.0)
     assert list(rates) == [0.0, 0.0, 0.0]
-
-
-# --- downsample_max ----------------------------------------------------------------
-
-
-def test_downsample_keeps_the_max_of_each_group():
-    values = np.array([1.0, 5.0, 2.0, 0.0, 0.0, 3.0])
-    assert list(downsample_max(values, width=3)) == [5.0, 2.0, 3.0]
-
-
-def test_downsample_short_series_is_unchanged():
-    values = np.array([1.0, 2.0])
-    assert list(downsample_max(values, width=5)) == [1.0, 2.0]
-
-
-def test_downsample_uneven_groups():
-    # 5 values into 2 groups: sizes 3 and 2.
-    values = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-    assert list(downsample_max(values, width=2)) == [3.0, 5.0]
 
 
 # --- on the synthetic bag --------------------------------------------------------

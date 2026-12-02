@@ -9,13 +9,35 @@ from pathlib import Path
 
 import numpy as np
 
-from bagman.app import BagApp, format_rate, format_time_range, text_sparkline
-from bagman.bagdata import read_bag_info, read_topic_times
+from bagman.app import (
+    BagApp,
+    format_odometry,
+    format_rate,
+    format_time_range,
+    format_value,
+    odometry_topics,
+)
+from bagman.bagdata import BagInfo, TopicInfo, read_bag_info, read_topic_times
+from bagman.summary import OdometrySummary
 
 
 def make_app(bag: Path) -> BagApp:
     """Build the app the same way __main__.py does."""
     return BagApp(read_bag_info(bag), read_topic_times(bag))
+
+
+def make_fake_app(path: Path, topics: list[TopicInfo]) -> BagApp:
+    """An app for a made-up bag overview (one message per topic at 0 s)."""
+    info = BagInfo(path, start=0.0, end=1.0, duration=1.0, topics=topics)
+    topic_times = {topic.name: np.array([0.0]) for topic in topics}
+    return BagApp(info, topic_times)
+
+
+async def wait_for_odometry(app: BagApp, pilot) -> str:
+    """Wait until the background odometry worker is done; return the line's text."""
+    await app.workers.wait_for_complete()
+    await pilot.pause()  # let the app process the update the worker sent
+    return str(app.query_one("#odometry").render())
 
 
 # --- time range text -----------------------------------------------------------
@@ -36,23 +58,34 @@ def test_format_rate():
     assert format_rate(None) == "–"
 
 
-def test_text_sparkline_scales_to_the_topic_peak():
-    # 5 is half of the peak 10 → level 4 of 8 ("▄"); the peak is a full block.
-    assert text_sparkline(np.array([5.0, 10.0])) == "▄█"
+def test_format_value():
+    assert format_value(16.3035, 1, "m") == "16.3 m"
+    assert format_value(0.225, 2, "m/s") == "0.23 m/s"
+    assert format_value(None, 1, "m") == "–"
 
 
-def test_text_sparkline_shows_a_gap_as_a_space():
-    assert text_sparkline(np.array([10.0, 0.0, 10.0])) == "█ █"
+def test_format_odometry_two_lines():
+    summary = OdometrySummary(2.5, 10.0, 0.25, 2.5 / 6, 2.0, 4.0)
+    assert format_odometry("/odom", summary) == (
+        "Odometry /odom · 2.5 m driven · idle 4.0 s of 10.0 s\n"
+        "Speed avg 0.25 m/s · moving 0.42 m/s · max 2.00 m/s"
+    )
 
 
-def test_text_sparkline_lowest_nonzero_value_is_visible():
-    # 0.1 of a peak of 10 still gets the lowest bar, not a space.
-    assert text_sparkline(np.array([0.1, 10.0])) == "▁█"
+def test_format_odometry_unknown_values():
+    summary = OdometrySummary(None, None, None, None, None, None)
+    text = format_odometry("/odom", summary)
+    assert "– driven" in text
+    assert "max –" in text
 
 
-def test_text_sparkline_empty_and_all_zero():
-    assert text_sparkline(np.array([])) == ""
-    assert text_sparkline(np.array([0.0, 0.0])) == "  "
+def test_odometry_topics_finds_only_odometry():
+    topics = [
+        TopicInfo("/cmd_vel", "geometry_msgs/Twist", 5),
+        TopicInfo("/odom", "nav_msgs/Odometry", 5),
+        TopicInfo("/pose", "nav_msgs/Odometry", 5),
+    ]
+    assert odometry_topics(topics) == ["/odom", "/pose"]
 
 
 # --- the app -------------------------------------------------------------------
@@ -106,14 +139,6 @@ async def test_boxes_have_titles(synthetic_bag):
         assert app.query_one("#topics").border_title == "Topics"
 
 
-async def test_table_has_a_sparkline_column(synthetic_bag):
-    app = make_app(synthetic_bag)
-    async with app.run_test():
-        table = app.query_one("#topics")
-        # /odom: 10 Hz in every one of the 10 one-second buckets → all full blocks.
-        assert table.get_row_at(1)[4] == "█" * 10
-
-
 async def test_rate_graph_starts_on_the_first_topic(synthetic_bag):
     app = make_app(synthetic_bag)
     async with app.run_test():
@@ -128,4 +153,63 @@ async def test_moving_the_cursor_changes_the_rate_graph(synthetic_bag):
         await pilot.press("down")  # cursor from /cmd_vel to /odom
         graph = app.query_one("#rate-graph")
         assert graph.border_title == "Rate over time · /odom"
-        assert graph.border_subtitle == "peak 10.0 Hz"
+        assert graph.border_subtitle == "min 10.0 · peak 10.0 Hz"
+
+
+# --- odometry line ---------------------------------------------------------------
+
+
+async def test_odometry_numbers_appear_after_loading(odometry_bag):
+    app = make_app(odometry_bag)
+    async with app.run_test() as pilot:
+        text = await wait_for_odometry(app, pilot)
+        assert text == (
+            "Odometry /odom · 2.5 m driven · idle 4.0 s of 10.0 s\n"
+            "Speed avg 0.25 m/s · moving 0.42 m/s · max 2.00 m/s"
+        )
+        assert app.loading_timer is None  # the dots animation has stopped
+
+
+async def test_no_odometry_topic(tmp_path: Path):
+    app = make_fake_app(
+        tmp_path / "x.bag", [TopicInfo("/cmd_vel", "geometry_msgs/Twist", 1)]
+    )
+    async with app.run_test() as pilot:
+        assert await wait_for_odometry(app, pilot) == "No odometry topic"
+
+
+async def test_several_odometry_topics(tmp_path: Path):
+    topics = [
+        TopicInfo("/odom", "nav_msgs/Odometry", 1),
+        TopicInfo("/pose", "nav_msgs/Odometry", 1),
+    ]
+    app = make_fake_app(tmp_path / "x.bag", topics)
+    async with app.run_test() as pilot:
+        text = await wait_for_odometry(app, pilot)
+        assert text == "Several odometry topics: choose one"
+
+
+async def test_odometry_read_error_is_shown_in_red(tmp_path: Path):
+    # The overview claims there is an /odom topic, but the file is not a bag, so
+    # reading odometry fails inside the worker.
+    not_a_bag = tmp_path / "notes.txt"
+    not_a_bag.write_text("hello")
+    app = make_fake_app(not_a_bag, [TopicInfo("/odom", "nav_msgs/Odometry", 1)])
+    async with app.run_test() as pilot:
+        text = await wait_for_odometry(app, pilot)
+        assert text.startswith("Odometry error: ")
+        assert app.query_one("#odometry").has_class("error")
+
+
+async def test_loading_text_counts_dots(odometry_bag):
+    app = make_app(odometry_bag)
+    async with app.run_test():
+        line = app.query_one("#odometry")
+        app.loading_dots = 0
+        app.animate_loading()
+        assert str(line.render()) == "Loading odometry data."
+        app.animate_loading()
+        app.animate_loading()
+        assert str(line.render()) == "Loading odometry data..."
+        app.animate_loading()  # after 3 dots, start over
+        assert str(line.render()) == "Loading odometry data"

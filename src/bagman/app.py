@@ -1,25 +1,29 @@
 """The Textual app: one bag's overview in boxes (summary, topics, rate graph).
 
-This module only displays data: it gets ready-made data from bagdata.py, asks
-summary.py for the numbers, and never reads bags itself.
+This module only displays data: it gets ready-made data from bagdata.py and asks
+summary.py for the numbers. The one exception is odometry, which is slow to read, so
+the app asks bagdata for it in the background once the screen is up.
 """
 
-import math
 from datetime import datetime
 
 import numpy as np
 from rich.text import Text
+from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
+from textual.timer import Timer
 from textual.widgets import DataTable, Footer, Header, Sparkline, Static
 
-from bagman.bagdata import BagInfo, is_sim_time
-from bagman.summary import downsample_max, precise_rate, rate_over_time
+from bagman.bagdata import BagError, BagInfo, TopicInfo, is_sim_time, read_odometry
+from bagman.summary import (
+    OdometrySummary,
+    odometry_summary,
+    precise_rate,
+    rate_over_time,
+)
 
-# Characters for the text sparkline, from lowest to highest bar.
-SPARK_CHARS = "▁▂▃▄▅▆▇█"
-# How many characters wide the sparkline column in the topics table is.
-SPARK_WIDTH = 24
+LOADING_TEXT = "Loading odometry data"
 
 
 def format_rate(rate: float | None) -> str:
@@ -38,22 +42,30 @@ def format_time_range(start: float, end: float) -> str:
     return f"{start_text} → {end_text}"
 
 
-def text_sparkline(values: np.ndarray) -> str:
-    """One character per value: '▁' (low) … '█' (the topic's own maximum).
+def format_value(value: float | None, decimals: int, unit: str) -> str:
+    """'16.3 m' (with `decimals` digits), or '–' when the value is unknown."""
+    if value is None:
+        return "–"
+    return f"{value:.{decimals}f} {unit}"
 
-    Zero is a space, so a gap (no messages at all) stands out as a hole.
-    Each topic is scaled to its own maximum: the shape matters, not the height.
-    """
-    peak = values.max() if len(values) > 0 else 0.0
-    chars = []
-    for value in values:
-        if value <= 0 or peak <= 0:
-            chars.append(" ")
-        else:
-            # value / peak is in (0, 1]; times 8 and rounded up gives 1..8.
-            level = math.ceil(value / peak * len(SPARK_CHARS))
-            chars.append(SPARK_CHARS[level - 1])
-    return "".join(chars)
+
+def format_odometry(topic: str, summary: OdometrySummary) -> str:
+    """The two odometry lines of the Summary box."""
+    distance = format_value(summary.distance, 1, "m")
+    idle = format_value(summary.idle_time, 1, "s")
+    duration = format_value(summary.duration, 1, "s")
+    average = format_value(summary.average_speed, 2, "m/s")
+    moving = format_value(summary.moving_average_speed, 2, "m/s")
+    top = format_value(summary.max_speed, 2, "m/s")
+    return (
+        f"Odometry {topic} · {distance} driven · idle {idle} of {duration}\n"
+        f"Speed avg {average} · moving {moving} · max {top}"
+    )
+
+
+def odometry_topics(topics: list[TopicInfo]) -> list[str]:
+    """Names of the topics that carry nav_msgs/Odometry."""
+    return [topic.name for topic in topics if topic.msgtype == "nav_msgs/Odometry"]
 
 
 class BagApp(App):
@@ -77,10 +89,13 @@ class BagApp(App):
         super().__init__()
         self.info = info
         self.topic_times = topic_times  # message times per topic, from the index
-        # Rate in each 1 s bucket of the bag, per topic: the data for the sparklines.
+        # Rate in each 1 s bucket of the bag, per topic: the data for the rate graph.
         self.topic_rates: dict[str, np.ndarray] = {}
         for name, times in topic_times.items():
             self.topic_rates[name] = rate_over_time(times, info.start, info.end)
+        # The timer that animates "Loading odometry data..." (None when not loading).
+        self.loading_timer: Timer | None = None
+        self.loading_dots = 0
 
     def compose(self) -> ComposeResult:
         """Create the widgets, top to bottom, in the order they appear on screen."""
@@ -93,6 +108,7 @@ class BagApp(App):
         with Vertical(id="summary", classes="box"):
             yield Static(self.info.path.name, id="filename")
             yield Static(duration_line, id="times")
+            yield Static("", id="odometry")  # filled in on_mount / by the worker
         yield DataTable(id="topics", classes="box", cursor_type="row")
         yield Sparkline([], id="rate-graph", classes="box", summary_function=max)
         yield Footer()
@@ -114,22 +130,76 @@ class BagApp(App):
             "Type",
             Text("Messages", justify="right"),
             Text("Rate", justify="right"),
-            "Rate over time",
         )
         for topic in self.info.topics:
             rate = precise_rate(self.topic_times[topic.name])
-            small_rates = downsample_max(self.topic_rates[topic.name], SPARK_WIDTH)
             table.add_row(
                 topic.name,
                 topic.msgtype,
                 Text(str(topic.count), justify="right"),
                 Text(format_rate(rate), justify="right"),
-                text_sparkline(small_rates),
                 key=topic.name,  # lets us find out which topic a row belongs to
             )
 
         if self.info.topics:
             self.show_rate_graph(self.info.topics[0].name)
+
+        self.start_odometry()
+
+    def start_odometry(self) -> None:
+        """Pick the odometry topic and start reading it in the background."""
+        line = self.query_one("#odometry", Static)
+        candidates = odometry_topics(self.info.topics)
+        if len(candidates) == 0:
+            line.update("No odometry topic")
+        elif len(candidates) > 1:
+            line.update("Several odometry topics: choose one")
+        else:
+            line.update(LOADING_TEXT)
+            # set_interval calls animate_loading every 0.4 s until the timer is
+            # stopped, so the dots count up while the worker reads the bag.
+            self.loading_timer = self.set_interval(0.4, self.animate_loading)
+            self.load_odometry(candidates[0])
+
+    def animate_loading(self) -> None:
+        """Show 0, 1, 2, 3 dots after the loading text, then start over."""
+        self.loading_dots = (self.loading_dots + 1) % 4
+        line = self.query_one("#odometry", Static)
+        line.update(LOADING_TEXT + "." * self.loading_dots)
+
+    def stop_loading(self) -> None:
+        """Stop the dots animation (the numbers or an error replace the text)."""
+        if self.loading_timer is not None:
+            self.loading_timer.stop()
+            self.loading_timer = None
+
+    # @work(thread=True) turns this method into a *worker*: calling it starts it in a
+    # separate thread and returns at once, so the app keeps responding while the bag
+    # is read. exclusive=True cancels a previous run if one is still going.
+    @work(thread=True, exclusive=True)
+    def load_odometry(self, topic: str) -> None:
+        """Read odometry and work out its summary (slow: runs in a thread)."""
+        try:
+            summary = odometry_summary(read_odometry(self.info.path, topic))
+        except BagError as error:
+            # Widgets may only be changed from the app's own thread:
+            # call_from_thread runs the given method there and waits for it.
+            self.call_from_thread(self.show_odometry_error, str(error))
+            return
+        self.call_from_thread(self.show_odometry, topic, summary)
+
+    def show_odometry(self, topic: str, summary: OdometrySummary) -> None:
+        """Put the odometry numbers into the Summary box."""
+        self.stop_loading()
+        line = self.query_one("#odometry", Static)
+        line.update(format_odometry(topic, summary))
+
+    def show_odometry_error(self, message: str) -> None:
+        """Show why odometry could not be read, in the error colour."""
+        self.stop_loading()
+        line = self.query_one("#odometry", Static)
+        line.add_class("error")
+        line.update(f"Odometry error: {message}")
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         """When the table's cursor moves to a row, graph that row's topic.
@@ -145,4 +215,9 @@ class BagApp(App):
         graph = self.query_one("#rate-graph", Sparkline)
         graph.data = list(rates)
         graph.border_title = f"Rate over time · {topic}"
-        graph.border_subtitle = f"peak {rates.max():.1f} Hz" if len(rates) else ""
+        # Textual's Sparkline draws from the lowest to the highest value, not from 0,
+        # so the subtitle states that range.
+        if len(rates) > 0:
+            graph.border_subtitle = f"min {rates.min():.1f} · peak {rates.max():.1f} Hz"
+        else:
+            graph.border_subtitle = ""

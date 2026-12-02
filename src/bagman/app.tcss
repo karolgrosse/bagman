@@ -22,6 +22,15 @@ HeaderIcon {
     text-style: bold;
 }
 
+#odometry {
+    min-height: 2;  /* always two lines, so the box doesn't grow when numbers arrive */
+}
+
+/* Added to a widget when it shows an error message. */
+.error {
+    color: $error;
+}
+
 #topics {
     height: 1fr;  /* take the remaining space; the table scrolls, not the screen */
 }
