@@ -4,8 +4,8 @@ All bag access lives in this module, so the rest of bagman never imports rosbags
 and other bag formats could be added here later.
 """
 
-import math
 from dataclasses import dataclass
+from operator import attrgetter
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +41,11 @@ NUMERIC_TYPES = {
     "float64",
 }
 
+# Topics already read, by (bag path, topic name). Reading a topic is slow on big bags
+# (it means decompressing much of the file), so each topic is read only once while
+# bagman runs. Filled by read_topic_fields; nothing else should touch it.
+_topic_cache: dict[tuple[Path, str], "TopicFields"] = {}
+
 # Nested messages of this type are left out of the field list: sequence number and
 # stamp are bookkeeping, and bagman's time axis is the bag's record time anyway.
 HEADER_MSGTYPE = "std_msgs/msg/Header"
@@ -71,6 +76,15 @@ class BagInfo:
     end: float  # time of the last message, in seconds
     duration: float  # end - start, in seconds
     topics: list[TopicInfo]  # sorted by topic name
+
+
+@dataclass
+class TopicFields:
+    """Every numeric field of one topic: one entry per message, in time order."""
+
+    msgtype: str  # rosbags' name, e.g. "nav_msgs/msg/Odometry"
+    times: np.ndarray  # bag record time of each message, in seconds
+    values: dict[str, np.ndarray]  # field path → one value per message, as floats
 
 
 @dataclass
@@ -161,39 +175,6 @@ def read_topic_times(path: Path) -> dict[str, np.ndarray]:
     return times
 
 
-def read_odometry(path: Path, topic: str) -> OdometryData:
-    """Read every nav_msgs/Odometry message of `topic`: time, position and speed.
-
-    Unlike the functions above, this decodes the messages themselves, so it can be
-    slow on big bags (the messages may sit in compressed chunks next to images).
-    Times are bag record time, the same clock as read_topic_times.
-    """
-    times, xs, ys, speeds = [], [], [], []
-    try:
-        with Reader(path) as reader:
-            connections = [c for c in reader.connections if c.topic == topic]
-            if not connections:
-                raise BagError(f"{path} has no topic {topic}")
-            for connection in connections:
-                if connection.msgtype != ODOMETRY_MSGTYPE:
-                    found = short_msgtype(connection.msgtype)
-                    raise BagError(f"{topic} is {found}, not nav_msgs/Odometry")
-
-            # reader.messages gives (connection, time in ns, raw bytes), in time order.
-            for connection, time_ns, raw in reader.messages(connections=connections):
-                msg = TYPESTORE.deserialize_ros1(raw, connection.msgtype)
-                position = msg.pose.pose.position
-                linear = msg.twist.twist.linear
-                times.append(time_ns / NANOSECONDS_PER_SECOND)
-                xs.append(position.x)
-                ys.append(position.y)
-                speeds.append(math.hypot(linear.x, linear.y))
-    except ReaderError as error:
-        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
-
-    return OdometryData(np.array(times), np.array(xs), np.array(ys), np.array(speeds))
-
-
 def register_bag_types(connections: list[Connection]) -> None:
     """Teach TYPESTORE any message types it doesn't know, from the bag itself.
 
@@ -257,3 +238,67 @@ def numeric_fields(path: Path, topic: str) -> list[str]:
         raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 
     return numeric_field_paths(msgtype)
+
+
+def read_topic_fields(path: Path, topic: str) -> TopicFields:
+    """Read every numeric field of every message of `topic` (cached).
+
+    The first call for a topic decodes all its messages, which can be slow on big
+    bags; later calls for the same bag and topic return the stored result at once.
+    Reading all fields costs about the same as reading one: the time goes into
+    getting through the file, not into picking values out of a message.
+    """
+    key = (path, topic)
+    if key in _topic_cache:
+        return _topic_cache[key]
+
+    try:
+        with Reader(path) as reader:
+            connections = [c for c in reader.connections if c.topic == topic]
+            if not connections:
+                raise BagError(f"{path} has no topic {topic}")
+            register_bag_types(connections)
+            msgtype = connections[0].msgtype
+            fields = numeric_field_paths(msgtype)
+            # attrgetter("twist.linear.x") makes a function that, given a message,
+            # returns msg.twist.linear.x: one per field.
+            getters = [attrgetter(field) for field in fields]
+
+            times = []
+            columns: list[list[float]] = [[] for _ in fields]  # one list per field
+            # reader.messages gives (connection, time in ns, raw bytes), in time order.
+            for connection, time_ns, raw in reader.messages(connections=connections):
+                msg = TYPESTORE.deserialize_ros1(raw, connection.msgtype)
+                times.append(time_ns / NANOSECONDS_PER_SECOND)
+                for column, get_value in zip(columns, getters):
+                    column.append(get_value(msg))
+    except ReaderError as error:
+        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
+
+    values = {}
+    for field, column in zip(fields, columns):
+        values[field] = np.array(column, dtype=float)  # bool becomes 0.0 / 1.0
+    result = TopicFields(msgtype, np.array(times), values)
+    _topic_cache[key] = result
+    return result
+
+
+def read_odometry(path: Path, topic: str) -> OdometryData:
+    """Time, position and speed from a nav_msgs/Odometry topic.
+
+    Built on read_topic_fields, so odometry and the field plot share one (cached)
+    read of the topic.
+    """
+    data = read_topic_fields(path, topic)
+    if data.msgtype != ODOMETRY_MSGTYPE:
+        found = short_msgtype(data.msgtype)
+        raise BagError(f"{topic} is {found}, not nav_msgs/Odometry")
+    speed = np.hypot(
+        data.values["twist.twist.linear.x"], data.values["twist.twist.linear.y"]
+    )
+    return OdometryData(
+        data.times,
+        data.values["pose.pose.position.x"],
+        data.values["pose.pose.position.y"],
+        speed,
+    )

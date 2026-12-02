@@ -22,7 +22,7 @@ bagman/
 │       ├── __main__.py   Command line (`bagman <bag> [--odom TOPIC]`); opens the app
 │       ├── app.py        Textual app: summary (with odometry), topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
-│       ├── bagdata.py    All bag reading: overview, timestamps, odometry, numeric fields
+│       ├── bagdata.py    All bag reading: overview, timestamps, fields (cached), odometry
 │       └── summary.py    Run summary maths on numpy arrays (rates, distance, speeds, idle time)
 └── tests/
     ├── conftest.py       Fixtures: small synthetic bags (topics, odometry, a custom type)

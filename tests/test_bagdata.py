@@ -20,6 +20,7 @@ from bagman.bagdata import (
     numeric_fields,
     read_bag_info,
     read_odometry,
+    read_topic_fields,
     read_topic_times,
     short_msgtype,
 )
@@ -137,8 +138,9 @@ def test_numeric_fields_of_odometry(odometry_bag):
     ]
 
 
-def test_numeric_fields_of_a_custom_type_come_from_the_bag(custom_message_bag):
+def test_custom_type_comes_from_the_bag(custom_message_bag):
     # The custom type is unknown before reading: it can only come from the bag.
+    # (One test for fields and values: once registered, the type stays known.)
     assert CUSTOM_MSGTYPE not in TYPESTORE.fielddefs
     # No header, no text (state_name), no arrays (fixed_values[4], readings[]);
     # bool and uint8 count as numbers.
@@ -150,11 +152,35 @@ def test_numeric_fields_of_a_custom_type_come_from_the_bag(custom_message_bag):
         "target.y",
         "target.z",
     ]
+    data = read_topic_fields(custom_message_bag, "/target_status")
+    assert data.values["battery_voltage"] == pytest.approx([24.1])
+    assert data.values["target_locked"] == pytest.approx([1.0])  # True → 1.0
+    assert data.values["target.y"] == pytest.approx([2.0])
 
 
 def test_numeric_fields_missing_topic_raises_bag_error(odometry_bag):
     with pytest.raises(BagError, match="no topic /pose"):
         numeric_fields(odometry_bag, "/pose")
+
+
+# --- all fields of a topic (cached) -------------------------------------------------
+
+
+def test_topic_fields_follow_the_pattern(odometry_bag):
+    data = read_topic_fields(odometry_bag, "/odom")
+    assert data.msgtype == "nav_msgs/msg/Odometry"
+    assert len(data.values) == 13  # every numeric field, see numeric_fields
+    assert data.times == pytest.approx(
+        [START_NS / NS + t for t, x, y, vx, vy in ODOM_PATTERN], abs=1e-6
+    )
+    vx = [vx for t, x, y, vx, vy in ODOM_PATTERN]
+    assert data.values["twist.twist.linear.x"] == pytest.approx(vx)
+
+
+def test_topic_fields_are_read_only_once(odometry_bag):
+    first = read_topic_fields(odometry_bag, "/odom")
+    # `is`: the very same object, so the second call came from the cache.
+    assert read_topic_fields(odometry_bag, "/odom") is first
 
 
 # --- errors ----------------------------------------------------------------------
@@ -172,3 +198,5 @@ def test_not_a_bag_raises_bag_error(tmp_path: Path):
         read_odometry(not_a_bag, "/odom")
     with pytest.raises(BagError):
         numeric_fields(not_a_bag, "/odom")
+    with pytest.raises(BagError):
+        read_topic_fields(not_a_bag, "/odom")
