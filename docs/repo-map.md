@@ -22,10 +22,10 @@ bagman/
 │       ├── __main__.py   Command line (`bagman <bag> [--odom TOPIC]`); opens the app
 │       ├── app.py        Textual app: summary (with odometry), topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
-│       ├── bagdata.py    All bag reading: overview, message timestamps per topic, odometry
+│       ├── bagdata.py    All bag reading: overview, timestamps, odometry, numeric fields
 │       └── summary.py    Run summary maths on numpy arrays (rates, distance, speeds, idle time)
 └── tests/
-    ├── conftest.py       Fixtures: small synthetic bags with known content (topics, odometry)
+    ├── conftest.py       Fixtures: small synthetic bags (topics, odometry, a custom type)
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)
     ├── test_bagdata.py   Tests for bagdata.py
     ├── test_main.py      Tests for the command line (error cases, --odom checks)

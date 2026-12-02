@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from rosbags.interfaces import Connection
+from rosbags.interfaces import Connection, Nodetype
 from rosbags.rosbag1 import Reader, ReaderError
-from rosbags.typesys import Stores, get_typestore
+from rosbags.typesys import Stores, get_types_from_msg, get_typestore
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -25,6 +25,25 @@ TYPESTORE = get_typestore(Stores.ROS1_NOETIC)
 
 # The message type odometry topics must have, in rosbags' naming.
 ODOMETRY_MSGTYPE = "nav_msgs/msg/Odometry"
+
+# Field types that can be plotted as numbers (bool as 0/1).
+NUMERIC_TYPES = {
+    "bool",
+    "int8",
+    "uint8",
+    "int16",
+    "uint16",
+    "int32",
+    "uint32",
+    "int64",
+    "uint64",
+    "float32",
+    "float64",
+}
+
+# Nested messages of this type are left out of the field list: sequence number and
+# stamp are bookkeeping, and bagman's time axis is the bag's record time anyway.
+HEADER_MSGTYPE = "std_msgs/msg/Header"
 
 
 class BagError(Exception):
@@ -173,3 +192,68 @@ def read_odometry(path: Path, topic: str) -> OdometryData:
         raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 
     return OdometryData(np.array(times), np.array(xs), np.array(ys), np.array(speeds))
+
+
+def register_bag_types(connections: list[Connection]) -> None:
+    """Teach TYPESTORE any message types it doesn't know, from the bag itself.
+
+    A ROS 1 bag stores the full definition of every message type it contains (the
+    type plus all types it uses), so custom messages can be decoded without their
+    ROS package. Types TYPESTORE already knows are kept as they are.
+    """
+    for connection in connections:
+        if connection.msgtype in TYPESTORE.fielddefs:
+            continue
+        # Parses the definition text into {type name: definition} for the type and
+        # every type it uses.
+        types = get_types_from_msg(connection.msgdef.data, connection.msgtype)
+        new_types = {}
+        for name, definition in types.items():
+            if name not in TYPESTORE.fielddefs:
+                new_types[name] = definition
+        TYPESTORE.register(new_types)
+
+
+def numeric_field_paths(msgtype: str, prefix: str = "") -> list[str]:
+    """Dotted paths of all numeric fields of a message type, e.g. "twist.linear.x".
+
+    Walks the type's definition: plain numbers are kept, nested messages are walked
+    into (this function calls itself with the nested type and a longer prefix).
+    Left out: text, headers, and arrays (fixed-size ones like covariance[36], and
+    variable-length ones like ranges[], which can't be one value per message).
+    """
+    paths = []
+    # fielddefs[msgtype] is (constants, fields); each field is
+    # (name, (kind, detail)), where `kind` says what sort of field it is.
+    for name, (kind, detail) in TYPESTORE.fielddefs[msgtype][1]:
+        # A plain value: detail is (type name, string length), e.g. ("float64", 0).
+        is_number = kind == Nodetype.BASE and detail[0] in NUMERIC_TYPES
+        # A nested message: detail is its type name.
+        is_nested = kind == Nodetype.NAME and detail != HEADER_MSGTYPE
+        if is_number:
+            paths.append(prefix + name)
+        elif is_nested:
+            paths.extend(numeric_field_paths(detail, prefix + name + "."))
+        # Everything else is skipped: text, headers, Nodetype.ARRAY and
+        # Nodetype.SEQUENCE (arrays).
+    return paths
+
+
+def numeric_fields(path: Path, topic: str) -> list[str]:
+    """The numeric fields of a topic's messages, e.g. ["twist.linear.x", ...].
+
+    Uses only the message definitions stored in the bag, no messages, so it is fast.
+    """
+    try:
+        with Reader(path) as reader:
+            connections = [c for c in reader.connections if c.topic == topic]
+            if not connections:
+                raise BagError(f"{path} has no topic {topic}")
+            register_bag_types(connections)
+            # If several publishers disagree on the type, use the first (as in
+            # merge_topics).
+            msgtype = connections[0].msgtype
+    except ReaderError as error:
+        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
+
+    return numeric_field_paths(msgtype)

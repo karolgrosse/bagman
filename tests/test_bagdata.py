@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from conftest import (
     CMD_VEL_COUNT_PER_PUBLISHER,
+    CUSTOM_MSGTYPE,
     NS,
     ODOM_COUNT,
     ODOM_PATTERN,
@@ -13,8 +14,10 @@ from conftest import (
 )
 
 from bagman.bagdata import (
+    TYPESTORE,
     BagError,
     is_sim_time,
+    numeric_fields,
     read_bag_info,
     read_odometry,
     read_topic_times,
@@ -112,6 +115,48 @@ def test_odometry_wrong_type_raises_bag_error(synthetic_bag):
         read_odometry(synthetic_bag, "/cmd_vel")
 
 
+# --- numeric fields ------------------------------------------------------------------
+
+
+def test_numeric_fields_of_odometry(odometry_bag):
+    # 16 numeric fields minus the 3 in the header; the covariance arrays are left out.
+    assert numeric_fields(odometry_bag, "/odom") == [
+        "pose.pose.position.x",
+        "pose.pose.position.y",
+        "pose.pose.position.z",
+        "pose.pose.orientation.x",
+        "pose.pose.orientation.y",
+        "pose.pose.orientation.z",
+        "pose.pose.orientation.w",
+        "twist.twist.linear.x",
+        "twist.twist.linear.y",
+        "twist.twist.linear.z",
+        "twist.twist.angular.x",
+        "twist.twist.angular.y",
+        "twist.twist.angular.z",
+    ]
+
+
+def test_numeric_fields_of_a_custom_type_come_from_the_bag(custom_message_bag):
+    # The custom type is unknown before reading: it can only come from the bag.
+    assert CUSTOM_MSGTYPE not in TYPESTORE.fielddefs
+    # No header, no text (state_name), no arrays (fixed_values[4], readings[]);
+    # bool and uint8 count as numbers.
+    assert numeric_fields(custom_message_bag, "/target_status") == [
+        "battery_voltage",
+        "target_locked",
+        "state",
+        "target.x",
+        "target.y",
+        "target.z",
+    ]
+
+
+def test_numeric_fields_missing_topic_raises_bag_error(odometry_bag):
+    with pytest.raises(BagError, match="no topic /pose"):
+        numeric_fields(odometry_bag, "/pose")
+
+
 # --- errors ----------------------------------------------------------------------
 
 
@@ -125,3 +170,5 @@ def test_not_a_bag_raises_bag_error(tmp_path: Path):
         read_topic_times(not_a_bag)
     with pytest.raises(BagError):
         read_odometry(not_a_bag, "/odom")
+    with pytest.raises(BagError):
+        numeric_fields(not_a_bag, "/odom")

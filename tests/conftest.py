@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from rosbags.rosbag1 import Writer
-from rosbags.typesys import Stores, get_typestore
+from rosbags.typesys import Stores, get_types_from_msg, get_typestore
 
 # Message classes for ROS 1 (Noetic) types; Melodic's are the same for these.
 TYPESTORE = get_typestore(Stores.ROS1_NOETIC)
@@ -138,4 +138,48 @@ def two_odometry_bag(tmp_path: Path) -> Path:
     with Writer(path) as writer:
         write_odometry(writer, "/odom")
         write_odometry(writer, "/pose", scale=2.0)
+    return path
+
+
+# A custom message type, like the thesis robot might publish. It is NOT one of
+# rosbags' standard types: bagman can only know it from the definition in the bag.
+CUSTOM_MSGTYPE = "thesis_msgs/msg/TargetStatus"
+CUSTOM_MSGDEF = """
+std_msgs/Header header
+float64 battery_voltage
+bool target_locked
+uint8 state
+string state_name
+geometry_msgs/Point target
+float64[4] fixed_values
+float32[] readings
+"""
+
+
+@pytest.fixture
+def custom_message_bag(tmp_path: Path) -> Path:
+    """A bag with one /target_status message of the custom type above."""
+    # A typestore of its own, so the custom type doesn't leak into bagman's.
+    typestore = get_typestore(Stores.ROS1_NOETIC)
+    typestore.register(get_types_from_msg(CUSTOM_MSGDEF, CUSTOM_MSGTYPE))
+    TargetStatus = typestore.types[CUSTOM_MSGTYPE]
+    msg = TargetStatus(
+        header=Header(seq=0, stamp=Time(sec=0, nanosec=0), frame_id="base_link"),
+        battery_voltage=24.1,
+        target_locked=True,
+        state=2,
+        state_name="LOCK",
+        target=Point(x=1.0, y=2.0, z=0.0),
+        fixed_values=np.zeros(4),
+        readings=np.zeros(3, dtype=np.float32),
+    )
+    path = tmp_path / "custom.bag"
+    with Writer(path) as writer:
+        # The writer stores the type's full definition in the bag, as ROS does.
+        connection = writer.add_connection(
+            "/target_status", CUSTOM_MSGTYPE, typestore=typestore
+        )
+        writer.write(
+            connection, START_NS, typestore.serialize_ros1(msg, CUSTOM_MSGTYPE)
+        )
     return path
