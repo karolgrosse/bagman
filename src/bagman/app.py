@@ -197,6 +197,8 @@ class BagApp(App):
 
     def animate_loading(self) -> None:
         """Show 0, 1, 2, 3 dots after the loading text, then start over."""
+        if not self.is_running:
+            return  # the app is closing: its widgets may already be gone
         self.loading_dots = (self.loading_dots + 1) % 4
         line = self.query_one("#odometry", Static)
         line.update(LOADING_TEXT + "." * self.loading_dots)
@@ -231,12 +233,18 @@ class BagApp(App):
 
     def show_odometry(self, topic: str, summary: OdometrySummary) -> None:
         """Put the odometry numbers into the Summary box."""
+        # A result can still arrive while the app is closing (Textual may remove the
+        # widgets before it cancels the worker). is_running is False by then.
+        if not self.is_running:
+            return
         self.stop_loading()
         line = self.query_one("#odometry", Static)
         line.update(format_odometry(topic, summary))
 
     def show_odometry_error(self, message: str) -> None:
         """Show why odometry could not be read, in the error colour."""
+        if not self.is_running:
+            return  # the app is closing (see show_odometry)
         self.stop_loading()
         line = self.query_one("#odometry", Static)
         line.add_class("error")

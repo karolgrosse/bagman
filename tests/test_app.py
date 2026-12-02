@@ -224,3 +224,18 @@ async def test_odom_topic_given_at_start(two_odometry_bag):
     app = BagApp(info, read_topic_times(two_odometry_bag), odom_topic="/pose")
     async with app.run_test() as pilot:
         assert (await wait_for_odometry(app, pilot)).startswith("Odometry /pose")
+
+
+async def test_late_results_after_closing_are_ignored(odometry_bag):
+    """A worker or timer finishing while the app closes must not crash it.
+
+    When run_test() ends, Textual removes the widgets before it cancels workers, so a
+    result can arrive when #odometry is already gone (this failed once in CI).
+    """
+    app = make_app(odometry_bag)
+    async with app.run_test() as pilot:
+        await wait_for_odometry(app, pilot)
+    # The app has closed now. These calls must quietly do nothing.
+    app.show_odometry("/odom", OdometrySummary(None, None, None, None, None, None))
+    app.show_odometry_error("late error")
+    app.animate_loading()
