@@ -14,6 +14,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Vertical
 from textual.timer import Timer
 from textual.widgets import DataTable, Footer, Header, Sparkline, Static
+from textual.worker import get_current_worker
 
 from bagman.bagdata import BagError, BagInfo, TopicInfo, is_sim_time, read_odometry
 from bagman.summary import (
@@ -78,16 +79,24 @@ class BagApp(App):
 
     # Key bindings: (key, action, label shown in the footer).
     # "quit" is an action every Textual App already has.
-    BINDINGS = [("q", "quit", "Quit")]
+    # "pick_odometry" calls our own action_pick_odometry method.
+    BINDINGS = [("q", "quit", "Quit"), ("o", "pick_odometry", "Odometry topic")]
 
     # Styling lives in app.tcss, next to this file (Textual finds it relative to
     # this module). A separate file lets Textual reload styles live while you edit
     # them: run with TEXTUAL_DEBUG=1.
     CSS_PATH = "app.tcss"
 
-    def __init__(self, info: BagInfo, topic_times: dict[str, np.ndarray]) -> None:
+    def __init__(
+        self,
+        info: BagInfo,
+        topic_times: dict[str, np.ndarray],
+        odom_topic: str | None = None,
+    ) -> None:
+        """`odom_topic`: the odometry topic to use (from --odom); None = pick it."""
         super().__init__()
         self.info = info
+        self.odom_topic = odom_topic
         self.topic_times = topic_times  # message times per topic, from the index
         # Rate in each 1 s bucket of the bag, per topic: the data for the rate graph.
         self.topic_rates: dict[str, np.ndarray] = {}
@@ -147,19 +156,44 @@ class BagApp(App):
         self.start_odometry()
 
     def start_odometry(self) -> None:
-        """Pick the odometry topic and start reading it in the background."""
-        line = self.query_one("#odometry", Static)
+        """Pick the odometry topic at start-up and start reading it."""
         candidates = odometry_topics(self.info.topics)
-        if len(candidates) == 0:
-            line.update("No odometry topic")
-        elif len(candidates) > 1:
-            line.update("Several odometry topics: choose one")
+        if self.odom_topic is not None:  # chosen with --odom (checked in __main__)
+            self.read_odometry_in_background(self.odom_topic)
+        elif len(candidates) == 1:
+            self.read_odometry_in_background(candidates[0])
+        elif len(candidates) == 0:
+            self.query_one("#odometry", Static).update("No odometry topic")
         else:
-            line.update(LOADING_TEXT)
-            # set_interval calls animate_loading every 0.4 s until the timer is
-            # stopped, so the dots count up while the worker reads the bag.
-            self.loading_timer = self.set_interval(0.4, self.animate_loading)
-            self.load_odometry(candidates[0])
+            line = self.query_one("#odometry", Static)
+            line.update("Several odometry topics: select one and press o")
+
+    def action_pick_odometry(self) -> None:
+        """The `o` key: use the topic of the selected table row as odometry."""
+        table = self.query_one("#topics", DataTable)
+        if table.row_count == 0:
+            return
+        # The cursor is a (row, column) coordinate; turn it into the row's key,
+        # which is the topic name (set in add_row).
+        row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+        topic = row_key.value
+        if topic not in odometry_topics(self.info.topics):
+            # A pop-up message in the bottom right corner that disappears by itself.
+            self.notify(f"{topic} is not nav_msgs/Odometry", severity="warning")
+            return
+        self.read_odometry_in_background(topic)
+
+    def read_odometry_in_background(self, topic: str) -> None:
+        """Show the loading text and start the worker for `topic`."""
+        line = self.query_one("#odometry", Static)
+        line.remove_class("error")  # in case the previous topic failed
+        line.update(LOADING_TEXT)
+        self.stop_loading()  # in case a previous topic is still loading
+        self.loading_dots = 0
+        # set_interval calls animate_loading every 0.4 s until the timer is
+        # stopped, so the dots count up while the worker reads the bag.
+        self.loading_timer = self.set_interval(0.4, self.animate_loading)
+        self.load_odometry(topic)
 
     def animate_loading(self) -> None:
         """Show 0, 1, 2, 3 dots after the loading text, then start over."""
@@ -179,14 +213,21 @@ class BagApp(App):
     @work(thread=True, exclusive=True)
     def load_odometry(self, topic: str) -> None:
         """Read odometry and work out its summary (slow: runs in a thread)."""
+        # The Worker object for this run. A thread can't be stopped from outside, so
+        # when another topic is picked, this run keeps reading but is marked as
+        # cancelled; we check that before showing a result, so an old topic's
+        # numbers never overwrite the new one's.
+        worker = get_current_worker()
         try:
             summary = odometry_summary(read_odometry(self.info.path, topic))
         except BagError as error:
-            # Widgets may only be changed from the app's own thread:
-            # call_from_thread runs the given method there and waits for it.
-            self.call_from_thread(self.show_odometry_error, str(error))
+            if not worker.is_cancelled:
+                # Widgets may only be changed from the app's own thread:
+                # call_from_thread runs the given method there and waits for it.
+                self.call_from_thread(self.show_odometry_error, str(error))
             return
-        self.call_from_thread(self.show_odometry, topic, summary)
+        if not worker.is_cancelled:
+            self.call_from_thread(self.show_odometry, topic, summary)
 
     def show_odometry(self, topic: str, summary: OdometrySummary) -> None:
         """Put the odometry numbers into the Summary box."""

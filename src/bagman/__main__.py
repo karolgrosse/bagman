@@ -1,4 +1,4 @@
-"""Command line entry point: `bagman <bag>` (or `python -m bagman <bag>`).
+"""Command line entry point: `bagman <bag> [--odom TOPIC]` (or `python -m bagman`).
 
 Checks the argument, reads the bag overview and message times, then opens the app.
 Errors are reported here, on the normal terminal, before the app takes over the screen.
@@ -8,7 +8,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from bagman.app import BagApp
+from bagman.app import BagApp, odometry_topics
 from bagman.bagdata import BagError, read_bag_info, read_topic_times
 
 
@@ -19,6 +19,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Evaluate robot test runs from ROS 1 bags.",
     )
     parser.add_argument("path", type=Path, help="a ROS 1 .bag file")
+    parser.add_argument(
+        "--odom",
+        metavar="TOPIC",
+        help="the nav_msgs/Odometry topic to use (default: the only one in the bag)",
+    )
     return parser
 
 
@@ -43,7 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     except BagError as error:
         parser.error(str(error))
 
-    BagApp(info, topic_times).run()
+    if args.odom is not None and args.odom not in odometry_topics(info.topics):
+        parser.error(f"--odom {args.odom}: no nav_msgs/Odometry topic of that name")
+
+    BagApp(info, topic_times, odom_topic=args.odom).run()
     return 0
 
 

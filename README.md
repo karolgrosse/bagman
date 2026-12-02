@@ -14,7 +14,44 @@ It aims to answer three questions:
 bagman reads bags with [rosbags](https://gitlab.com/ternaris/rosbags), so no ROS
 installation is needed.
 
-> Work in progress. Nothing is usable yet.
+> Work in progress. Single-bag overview works; rules and multi-run comparison are
+> still to come.
+
+## Usage
+
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 by itself).
+
+```sh
+uv sync
+uv run bagman path/to/run.bag
+uv run bagman path/to/run.bag --odom /pose   # choose the odometry topic
+```
+
+The screen shows:
+
+- **Summary:** file name, duration and time range, and the odometry summary:
+  distance driven, idle time (speed below 0.05 m/s), average speed, average while
+  moving, and maximum speed. Odometry is read in the background; big bags can take
+  a while.
+- **Topics:** every topic with its message type, message count and rate.
+- **Rate over time:** messages per second of the selected topic.
+
+| Key | Action |
+|---|---|
+| `↑` `↓` | select a topic (the rate graph follows) |
+| `o` | use the selected topic as odometry (must be `nav_msgs/Odometry`) |
+| `q` | quit |
+
+Without `--odom`, bagman uses the bag's only `nav_msgs/Odometry` topic; if there are
+several, select one and press `o`.
+
+## Development
+
+```sh
+uv run pytest              # tests (synthetic bags, no ROS needed)
+uv run ruff check          # lint
+uv run ruff format         # format
+```
 
 ## Test data
 
