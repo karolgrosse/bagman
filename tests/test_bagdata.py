@@ -13,11 +13,13 @@ from conftest import (
     START_NS,
 )
 
+from bagman import bagdata
 from bagman.bagdata import (
     TYPESTORE,
     BagError,
     is_sim_time,
     numeric_fields,
+    read_all_fields,
     read_bag_info,
     read_odometry,
     read_topic_fields,
@@ -175,6 +177,27 @@ def test_topic_fields_follow_the_pattern(odometry_bag):
     )
     vx = [vx for t, x, y, vx, vy in ODOM_PATTERN]
     assert data.values["twist.twist.linear.x"] == pytest.approx(vx)
+
+
+def test_read_all_fields_reports_progress(synthetic_bag):
+    fractions = []
+
+    def progress(fraction: float) -> bool:
+        fractions.append(fraction)
+        return True  # keep going
+
+    assert read_all_fields(synthetic_bag, progress) is True
+    assert fractions == sorted(fractions)  # only goes up
+    assert fractions[-1] == pytest.approx(1.0)
+    # Both topics are cached now.
+    assert read_topic_fields(synthetic_bag, "/cmd_vel").msgtype.endswith("Twist")
+
+
+def test_read_all_fields_stops_when_asked(synthetic_bag):
+    # Returning False (the app does this when the user quits) stops the read.
+    assert read_all_fields(synthetic_bag, lambda fraction: False) is False
+    # Nothing was cached (looking into the module's private cache, test only).
+    assert (synthetic_bag, "/odom") not in bagdata._topic_cache
 
 
 def test_topic_fields_are_read_only_once(odometry_bag):

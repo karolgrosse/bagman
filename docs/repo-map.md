@@ -23,13 +23,15 @@ bagman/
 │       ├── app.py        Textual app: summary (with odometry), topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
 │       ├── bagdata.py    All bag reading: overview, timestamps, fields (cached), odometry
-│       └── summary.py    Maths on numpy arrays (rates, distance, speeds, idle, downsampling)
+│       ├── summary.py    Maths on numpy arrays (rates, distance, speeds, idle, downsampling)
+│       └── topic_screen.py  Topic screen: fields table (min/max/mean) + field plot
 └── tests/
     ├── conftest.py       Fixtures: small synthetic bags (topics, odometry, a custom type)
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)
     ├── test_bagdata.py   Tests for bagdata.py
     ├── test_main.py      Tests for the command line (error cases, --odom checks)
-    └── test_summary.py   Tests for summary.py (hand-made arrays + test bags)
+    ├── test_summary.py   Tests for summary.py (hand-made arrays + test bags)
+    └── test_topic_screen.py  Tests for the topic screen (Enter, Esc, fields, plot)
 ```
 
 Not in git:

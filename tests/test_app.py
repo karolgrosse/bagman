@@ -33,10 +33,10 @@ def make_fake_app(path: Path, topics: list[TopicInfo]) -> BagApp:
     return BagApp(info, topic_times)
 
 
-async def wait_for_odometry(app: BagApp, pilot) -> str:
-    """Wait until the background odometry worker is done; return the line's text."""
+async def wait_for_bag_read(app: BagApp, pilot) -> str:
+    """Wait until the background bag read is done; return the odometry line's text."""
     await app.workers.wait_for_complete()
-    await pilot.pause()  # let the app process the update the worker sent
+    await pilot.pause()  # let the app process what the worker sent
     return str(app.query_one("#odometry").render())
 
 
@@ -99,7 +99,7 @@ async def test_topics_table_has_one_row_per_topic(synthetic_bag):
         assert table.row_count == 2
         first_row = table.get_row_at(0)
         assert first_row[0] == "/cmd_vel"
-        assert first_row[1] == "geometry_msgs/Twist"
+        assert str(first_row[1]) == "geometry_msgs/Twist"
         assert str(first_row[2]) == "10"  # two publishers × 5, merged
 
 
@@ -138,60 +138,56 @@ async def test_moving_the_cursor_changes_the_rate_graph(synthetic_bag):
 # --- odometry line ---------------------------------------------------------------
 
 
-async def test_odometry_numbers_appear_after_loading(odometry_bag):
+async def test_odometry_numbers_appear_after_the_bag_read(odometry_bag):
     app = make_app(odometry_bag)
     async with app.run_test() as pilot:
-        text = await wait_for_odometry(app, pilot)
+        text = await wait_for_bag_read(app, pilot)
         assert text == (
             "Odometry /odom · 2.5 m driven · idle 4.0 s of 10.0 s\n"
             "Speed avg 0.25 m/s · moving 0.42 m/s · max 2.00 m/s"
         )
-        assert app.loading_timer is None  # the dots animation has stopped
+        assert not app.query_one("#reading").display  # the progress bar is gone
+        assert app.query_one("#odometry").has_class("done")  # green
 
 
-async def test_no_odometry_topic(tmp_path: Path):
-    app = make_fake_app(
-        tmp_path / "x.bag", [TopicInfo("/cmd_vel", "geometry_msgs/Twist", 1)]
-    )
+async def test_no_odometry_topic(text_bag):
+    app = make_app(text_bag)  # only /note (std_msgs/String)
     async with app.run_test() as pilot:
-        assert await wait_for_odometry(app, pilot) == "No odometry topic"
+        assert await wait_for_bag_read(app, pilot) == "No odometry topic"
+        assert app.query_one("#odometry").has_class("note")  # yellow
 
 
-async def test_several_odometry_topics(tmp_path: Path):
-    topics = [
-        TopicInfo("/odom", "nav_msgs/Odometry", 1),
-        TopicInfo("/pose", "nav_msgs/Odometry", 1),
-    ]
-    app = make_fake_app(tmp_path / "x.bag", topics)
+async def test_several_odometry_topics(two_odometry_bag):
+    app = make_app(two_odometry_bag)
     async with app.run_test() as pilot:
-        text = await wait_for_odometry(app, pilot)
+        text = await wait_for_bag_read(app, pilot)
         assert text == "Several odometry topics: select one and press o"
 
 
-async def test_odometry_read_error_is_shown_in_red(tmp_path: Path):
+async def test_read_error_is_shown_in_red(tmp_path: Path):
     # The overview claims there is an /odom topic, but the file is not a bag, so
-    # reading odometry fails inside the worker.
+    # the background read fails.
     not_a_bag = tmp_path / "notes.txt"
     not_a_bag.write_text("hello")
     app = make_fake_app(not_a_bag, [TopicInfo("/odom", "nav_msgs/Odometry", 1)])
     async with app.run_test() as pilot:
-        text = await wait_for_odometry(app, pilot)
-        assert text.startswith("Odometry error: ")
+        text = await wait_for_bag_read(app, pilot)
+        assert text.startswith("Could not read the bag: ")
         assert app.query_one("#odometry").has_class("error")
+        assert not app.bag_read  # Enter and `o` stay off
 
 
-async def test_loading_text_counts_dots(odometry_bag):
+async def test_enter_and_o_before_the_read_show_a_toast(odometry_bag, monkeypatch):
     app = make_app(odometry_bag)
-    async with app.run_test():
-        line = app.query_one("#odometry")
-        app.loading_dots = 0
-        app.animate_loading()
-        assert str(line.render()) == "Loading odometry data."
-        app.animate_loading()
-        app.animate_loading()
-        assert str(line.render()) == "Loading odometry data..."
-        app.animate_loading()  # after 3 dots, start over
-        assert str(line.render()) == "Loading odometry data"
+    shown = []
+    monkeypatch.setattr(app, "notify", lambda message, **options: shown.append(message))
+    async with app.run_test() as pilot:
+        await wait_for_bag_read(app, pilot)
+        # The tiny test bag is read almost at once; pretend it's still being read.
+        app.bag_read = False
+        await pilot.press("enter", "o")
+        assert shown == ["Still reading the bag: wait for the progress bar"] * 2
+        assert app.screen.query_one("#topics")  # still on the main screen
 
 
 # --- choosing the odometry topic (o key, --odom) ---------------------------------
@@ -200,10 +196,11 @@ async def test_loading_text_counts_dots(odometry_bag):
 async def test_o_key_switches_between_topics(two_odometry_bag):
     app = make_app(two_odometry_bag)
     async with app.run_test() as pilot:
+        await wait_for_bag_read(app, pilot)
         await pilot.press("o")  # cursor starts on /odom
-        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /odom")
+        assert (await wait_for_bag_read(app, pilot)).startswith("Odometry /odom")
         await pilot.press("down", "o")
-        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /pose")
+        assert (await wait_for_bag_read(app, pilot)).startswith("Odometry /pose")
 
 
 async def test_o_key_on_other_topic_warns(synthetic_bag, monkeypatch):
@@ -213,29 +210,29 @@ async def test_o_key_on_other_topic_warns(synthetic_bag, monkeypatch):
     shown = []
     monkeypatch.setattr(app, "notify", lambda message, **options: shown.append(message))
     async with app.run_test() as pilot:
-        before = await wait_for_odometry(app, pilot)
+        before = await wait_for_bag_read(app, pilot)
         await pilot.press("o")  # cursor is on /cmd_vel (geometry_msgs/Twist)
         assert shown == ["/cmd_vel is not nav_msgs/Odometry"]
-        assert await wait_for_odometry(app, pilot) == before  # odometry unchanged
+        assert await wait_for_bag_read(app, pilot) == before  # odometry unchanged
 
 
 async def test_odom_topic_given_at_start(two_odometry_bag):
     info = read_bag_info(two_odometry_bag)
     app = BagApp(info, read_topic_times(two_odometry_bag), odom_topic="/pose")
     async with app.run_test() as pilot:
-        assert (await wait_for_odometry(app, pilot)).startswith("Odometry /pose")
+        assert (await wait_for_bag_read(app, pilot)).startswith("Odometry /pose")
 
 
 async def test_late_results_after_closing_are_ignored(odometry_bag):
-    """A worker or timer finishing while the app closes must not crash it.
+    """Calls from the worker that arrive while the app closes must not crash it.
 
     When run_test() ends, Textual removes the widgets before it cancels workers, so a
-    result can arrive when #odometry is already gone (this failed once in CI).
+    call can arrive when the widgets are already gone (this failed once in CI).
     """
     app = make_app(odometry_bag)
     async with app.run_test() as pilot:
-        await wait_for_odometry(app, pilot)
+        await wait_for_bag_read(app, pilot)
     # The app has closed now. These calls must quietly do nothing.
-    app.show_odometry("/odom", OdometrySummary(None, None, None, None, None, None))
-    app.show_odometry_error("late error")
-    app.animate_loading()
+    app.show_progress(0.5)
+    app.bag_read_done()
+    app.show_read_error("late error")

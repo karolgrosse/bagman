@@ -6,6 +6,10 @@
 HeaderIcon {
     display: none;
 }
+/* Hide the clock in the top-right corner of the header. */
+HeaderClockSpace { 
+    display: none; 
+}
 
 /* Every box: rounded border, a gap around it, a little room inside. */
 .box {
@@ -23,10 +27,37 @@ HeaderIcon {
 }
 
 #odometry {
-    min-height: 2;  /* always two lines, so the box doesn't grow when numbers arrive */
+    min-height: 2;  /* always two lines */
 }
 
-/* Added to a widget when it shows an error message. */
+/* "Reading bag [progress bar]": shown instead of the odometry lines while the bag
+   is read. Two rows high like them, so the box doesn't change size afterwards. */
+#reading {
+    height: 2;
+    padding-top: 1;  /* one blank row above "Reading bag", like a gap between lines */
+}
+
+#reading-label {
+    width: auto;  /* as wide as its text, so the bar starts right after it */
+    color: ansi_magenta;
+    text-style: bold;
+}
+
+/* The ProgressBar is made of parts; `Bar > .bar--bar` is the filled part. */
+#read-progress Bar > .bar--bar {
+    color: ansi_magenta;
+}
+
+/* Colour = meaning: green = done/OK, yellow = needs attention, red = error.
+   app.py adds one of these classes to a widget depending on what it shows. */
+.done {
+    color: $success;  /* ansi_green in the ansi-dark theme */
+}
+
+.note {
+    color: $warning;  /* ansi_yellow */
+}
+
 .error {
     color: $error;
 }
@@ -35,10 +66,17 @@ HeaderIcon {
     height: 1fr;  /* share the remaining space with the graph; the table scrolls */
 }
 
-#rate-graph {
-    height: 1fr;  /* the same share as the topics table */
+/* The rate graph (main screen) and the field plot (topic screen) look alike. */
+#rate-graph, #field-plot {
+    height: 1fr;  /* the same share as the table above it */
     min-height: 10;  /* below this the plot's axes leave no room for the line */
     /* All four sides: in Textual, `margin-bottom: 1` here would reset the
        other sides from .box to 0. */
     margin: 1 1 1 1;
+}
+
+/* --- Topic screen (topic_screen.py) --- */
+
+#fields {
+    height: 1fr;
 }

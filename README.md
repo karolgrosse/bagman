@@ -31,14 +31,21 @@ The screen shows:
 
 - **Summary:** file name, duration and time range, and the odometry summary:
   distance driven, idle time (speed below 0.05 m/s), average speed, average while
-  moving, and maximum speed. Odometry is read in the background; big bags can take
-  a while.
+  moving, and maximum speed. At start bagman reads the whole bag once in the
+  background (a progress bar shows how far it is; big bags with camera images can
+  take a minute or more). Odometry, `Enter` and `o` work once it's done (before
+  that they say so); after that everything is instant.
 - **Topics:** every topic with its message type, message count and rate.
 - **Rate over time:** messages per second of the selected topic.
 
+Press **Enter** on a topic to open its fields: every numeric field with its min, max
+and mean, and a plot over time of the selected field. **Esc** goes back.
+
 | Key | Action |
 |---|---|
-| `↑` `↓` | select a topic (the rate graph follows) |
+| `↑` `↓` | select a topic or field (the graph below follows) |
+| `Enter` | open the selected topic's fields |
+| `Esc` | back to the topics |
 | `o` | use the selected topic as odometry (must be `nav_msgs/Odometry`) |
 | `q` | quit |
 

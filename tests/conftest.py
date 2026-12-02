@@ -183,3 +183,17 @@ def custom_message_bag(tmp_path: Path) -> Path:
             connection, START_NS, typestore.serialize_ros1(msg, CUSTOM_MSGTYPE)
         )
     return path
+
+
+@pytest.fixture
+def text_bag(tmp_path: Path) -> Path:
+    """A bag with one std_msgs/String topic (/note): text only, nothing to plot."""
+    String = TYPESTORE.types["std_msgs/msg/String"]
+    path = tmp_path / "text.bag"
+    with Writer(path) as writer:
+        connection = writer.add_connection(
+            "/note", String.__msgtype__, typestore=TYPESTORE
+        )
+        data = TYPESTORE.serialize_ros1(String(data="hello"), String.__msgtype__)
+        writer.write(connection, START_NS, data)
+    return path

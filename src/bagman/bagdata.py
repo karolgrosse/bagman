@@ -4,6 +4,7 @@ All bag access lives in this module, so the rest of bagman never imports rosbags
 and other bag formats could be added here later.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from operator import attrgetter
 from pathlib import Path
@@ -41,9 +42,9 @@ NUMERIC_TYPES = {
     "float64",
 }
 
-# Topics already read, by (bag path, topic name). Reading a topic is slow on big bags
-# (it means decompressing much of the file), so each topic is read only once while
-# bagman runs. Filled by read_topic_fields; nothing else should touch it.
+# Every topic already read, by (bag path, topic name). Reading is slow on big bags (it
+# means decompressing the whole file), so read_all_fields reads all topics in one pass
+# and stores them here; nothing else should touch it.
 _topic_cache: dict[tuple[Path, str], "TopicFields"] = {}
 
 # Nested messages of this type are left out of the field list: sequence number and
@@ -240,47 +241,81 @@ def numeric_fields(path: Path, topic: str) -> list[str]:
     return numeric_field_paths(msgtype)
 
 
-def read_topic_fields(path: Path, topic: str) -> TopicFields:
-    """Read every numeric field of every message of `topic` (cached).
+def read_all_fields(
+    path: Path, progress: Callable[[float], bool] | None = None
+) -> bool:
+    """Read every numeric field of every topic in one pass, and cache them all.
 
-    The first call for a topic decodes all its messages, which can be slow on big
-    bags; later calls for the same bag and topic return the stored result at once.
-    Reading all fields costs about the same as reading one: the time goes into
-    getting through the file, not into picking values out of a message.
+    One pass costs about as much as reading a single topic (measured on TUM: 79 s
+    for the whole bag, 60 s for /imu alone): the time goes into decompressing the
+    file, and all topics share the same compressed chunks.
+
+    `progress(fraction)` is called about every 1 % of the messages (fraction 0..1,
+    approximate: by message count). If it returns False, reading stops early and
+    nothing is cached. That's how the app stops a read when the user quits.
+    Returns True if the whole bag was read.
     """
-    key = (path, topic)
-    if key in _topic_cache:
-        return _topic_cache[key]
-
     try:
         with Reader(path) as reader:
-            connections = [c for c in reader.connections if c.topic == topic]
-            if not connections:
-                raise BagError(f"{path} has no topic {topic}")
-            register_bag_types(connections)
-            msgtype = connections[0].msgtype
-            fields = numeric_field_paths(msgtype)
-            # attrgetter("twist.linear.x") makes a function that, given a message,
-            # returns msg.twist.linear.x: one per field.
-            getters = [attrgetter(field) for field in fields]
+            register_bag_types(reader.connections)
+            # Per topic: its type, field names, value getters, and the lists that
+            # collect times and values. The first publisher's type counts.
+            msgtypes: dict[str, str] = {}
+            fields: dict[str, list[str]] = {}
+            getters: dict[str, list[attrgetter]] = {}
+            times: dict[str, list[float]] = {}
+            columns: dict[str, list[list[float]]] = {}
+            for connection in reader.connections:
+                topic = connection.topic
+                if topic in msgtypes:
+                    continue
+                msgtypes[topic] = connection.msgtype
+                fields[topic] = numeric_field_paths(connection.msgtype)
+                # attrgetter("twist.linear.x") makes a function that, given a
+                # message, returns msg.twist.linear.x: one per field.
+                getters[topic] = [attrgetter(field) for field in fields[topic]]
+                times[topic] = []
+                columns[topic] = [[] for _ in fields[topic]]  # one list per field
 
-            times = []
-            columns: list[list[float]] = [[] for _ in fields]  # one list per field
-            # reader.messages gives (connection, time in ns, raw bytes), in time order.
-            for connection, time_ns, raw in reader.messages(connections=connections):
+            total = sum(connection.msgcount for connection in reader.connections)
+            report_every = max(1, total // 100)  # about every 1 %
+            # reader.messages() gives (connection, time in ns, raw bytes) for every
+            # message of the bag, in time order.
+            messages = reader.messages()
+            for count, (connection, time_ns, raw) in enumerate(messages, start=1):
+                time_to_report = progress is not None and count % report_every == 0
+                if time_to_report and not progress(count / total):
+                    return False  # asked to stop: cache nothing
+                topic = connection.topic
+                times[topic].append(time_ns / NANOSECONDS_PER_SECOND)
+                if not getters[topic]:
+                    continue  # nothing numeric (e.g. /tf): no need to decode
                 msg = TYPESTORE.deserialize_ros1(raw, connection.msgtype)
-                times.append(time_ns / NANOSECONDS_PER_SECOND)
-                for column, get_value in zip(columns, getters):
+                for column, get_value in zip(columns[topic], getters[topic]):
                     column.append(get_value(msg))
     except ReaderError as error:
         raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
 
-    values = {}
-    for field, column in zip(fields, columns):
-        values[field] = np.array(column, dtype=float)  # bool becomes 0.0 / 1.0
-    result = TopicFields(msgtype, np.array(times), values)
-    _topic_cache[key] = result
-    return result
+    for topic, msgtype in msgtypes.items():
+        values = {}
+        for field, column in zip(fields[topic], columns[topic]):
+            values[field] = np.array(column, dtype=float)  # bool → 0.0 / 1.0
+        topic_times = np.array(times[topic])
+        _topic_cache[(path, topic)] = TopicFields(msgtype, topic_times, values)
+    return True
+
+
+def read_topic_fields(path: Path, topic: str) -> TopicFields:
+    """Every numeric field of `topic`, from the cache.
+
+    If the bag hasn't been read yet, reads all of it first (read_all_fields), so
+    every later call for any topic of this bag is instant.
+    """
+    if (path, topic) not in _topic_cache:
+        read_all_fields(path)
+    if (path, topic) not in _topic_cache:
+        raise BagError(f"{path} has no topic {topic}")
+    return _topic_cache[(path, topic)]
 
 
 def read_odometry(path: Path, topic: str) -> OdometryData:
