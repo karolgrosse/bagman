@@ -5,6 +5,7 @@ import pytest
 
 from bagman.bagdata import OdometryData, read_odometry
 from bagman.summary import (
+    downsample_minmax,
     idle_time,
     odometry_summary,
     path_length,
@@ -67,6 +68,41 @@ def test_rate_over_time_includes_a_message_exactly_at_the_end():
 def test_rate_over_time_empty_topic_is_all_zeros():
     rates = rate_over_time(np.array([]), start=0.0, end=3.0)
     assert list(rates) == [0.0, 0.0, 0.0]
+
+
+# --- downsample_minmax ---------------------------------------------------------------
+
+
+def test_downsample_keeps_spikes_and_time_order():
+    times = np.arange(1000) * 0.01
+    values = np.zeros(1000)
+    values[123] = 5.0  # one spike
+    values[777] = -3.0  # one dip
+    small_times, small_values = downsample_minmax(times, values, buckets=50)
+    assert len(small_values) <= 100  # at most 2 points per bucket
+    assert small_values.max() == 5.0
+    assert small_values.min() == -3.0
+    assert np.all(np.diff(small_times) > 0)  # still in time order
+    assert 1.23 in small_times  # the spike keeps its own time
+
+
+def test_downsample_small_example():
+    # The docstring example: [0, 9, 1] and [2, -4, 3] → min and max of each, in order.
+    times = np.arange(6.0)
+    small_times, small_values = downsample_minmax(
+        times, np.array([0.0, 9, 1, 2, -4, 3]), buckets=2
+    )
+    assert list(small_values) == [0.0, 9.0, -4.0, 3.0]
+    assert list(small_times) == [0.0, 1.0, 4.0, 5.0]
+
+
+def test_downsample_short_series_is_unchanged():
+    times = np.arange(4.0)
+    values = np.array([1.0, 2.0, 3.0, 4.0])
+    small_times, small_values = downsample_minmax(times, values, buckets=2)
+    # 4 points fit in 2 buckets × 2: the same arrays come back.
+    assert small_times is times
+    assert small_values is values
 
 
 # --- path_length ---------------------------------------------------------------------

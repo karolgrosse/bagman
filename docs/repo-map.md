@@ -23,7 +23,7 @@ bagman/
 │       ├── app.py        Textual app: summary (with odometry), topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
 │       ├── bagdata.py    All bag reading: overview, timestamps, fields (cached), odometry
-│       └── summary.py    Run summary maths on numpy arrays (rates, distance, speeds, idle time)
+│       └── summary.py    Maths on numpy arrays (rates, distance, speeds, idle, downsampling)
 └── tests/
     ├── conftest.py       Fixtures: small synthetic bags (topics, odometry, a custom type)
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)

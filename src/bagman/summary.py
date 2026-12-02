@@ -50,6 +50,32 @@ def rate_over_time(
     return counts / bucket
 
 
+def downsample_minmax(
+    times: np.ndarray, values: np.ndarray, buckets: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Shrink a long series to at most 2 points per bucket, keeping spikes.
+
+    The series is cut into `buckets` groups of (nearly) equal size; from each group
+    the lowest and the highest point are kept, in time order. With one bucket per
+    plot column, every spike and dip still shows: a plot can't draw more detail
+    than its width anyway. Series already short enough are returned unchanged.
+    Example: values [0, 9, 1, 2, -4, 3] in 2 buckets → [0, 9] and [-4, 3].
+    """
+    if len(values) <= 2 * buckets:
+        return times, values
+
+    keep = []  # indexes of the points to keep
+    # np.array_split cuts the indexes 0..n-1 into `buckets` nearly equal groups.
+    for group in np.array_split(np.arange(len(values)), buckets):
+        lowest = group[np.argmin(values[group])]  # argmin: position of the minimum
+        highest = group[np.argmax(values[group])]
+        # Keep both, the earlier one first, so the line is drawn in time order.
+        keep.append(min(lowest, highest))
+        if highest != lowest:
+            keep.append(max(lowest, highest))
+    return times[keep], values[keep]
+
+
 def path_length(x: np.ndarray, y: np.ndarray) -> float:
     """Distance driven: the sum of straight steps between consecutive positions.
 
