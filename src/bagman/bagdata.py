@@ -4,18 +4,27 @@ All bag access lives in this module, so the rest of bagman never imports rosbags
 and other bag formats could be added here later.
 """
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from rosbags.interfaces import Connection
 from rosbags.rosbag1 import Reader, ReaderError
+from rosbags.typesys import Stores, get_typestore
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
 # 2000-01-01 00:00 UTC as Unix time. Real recordings are later than this; Gazebo
 # recordings count seconds from simulator start, so they are far below it.
 SIM_TIME_LIMIT = 946_684_800.0
+
+# Knows how to decode the standard ROS 1 message types (nav_msgs/Odometry etc.).
+# Noetic's definitions are the same as Melodic's for these types.
+TYPESTORE = get_typestore(Stores.ROS1_NOETIC)
+
+# The message type odometry topics must have, in rosbags' naming.
+ODOMETRY_MSGTYPE = "nav_msgs/msg/Odometry"
 
 
 class BagError(Exception):
@@ -43,6 +52,16 @@ class BagInfo:
     end: float  # time of the last message, in seconds
     duration: float  # end - start, in seconds
     topics: list[TopicInfo]  # sorted by topic name
+
+
+@dataclass
+class OdometryData:
+    """Odometry of one topic: one entry per message, in time order."""
+
+    times: np.ndarray  # bag record time of each message, in seconds
+    x: np.ndarray  # position x (pose.pose.position.x), in m
+    y: np.ndarray  # position y, in m
+    speed: np.ndarray  # hypot(twist linear x, twist linear y), in m/s
 
 
 def short_msgtype(msgtype: str) -> str:
@@ -121,3 +140,36 @@ def read_topic_times(path: Path) -> dict[str, np.ndarray]:
         # Dividing an int array by an int gives a float array (in seconds).
         times[topic] = np.sort(np.array(stamps)) / NANOSECONDS_PER_SECOND
     return times
+
+
+def read_odometry(path: Path, topic: str) -> OdometryData:
+    """Read every nav_msgs/Odometry message of `topic`: time, position and speed.
+
+    Unlike the functions above, this decodes the messages themselves, so it can be
+    slow on big bags (the messages may sit in compressed chunks next to images).
+    Times are bag record time, the same clock as read_topic_times.
+    """
+    times, xs, ys, speeds = [], [], [], []
+    try:
+        with Reader(path) as reader:
+            connections = [c for c in reader.connections if c.topic == topic]
+            if not connections:
+                raise BagError(f"{path} has no topic {topic}")
+            for connection in connections:
+                if connection.msgtype != ODOMETRY_MSGTYPE:
+                    found = short_msgtype(connection.msgtype)
+                    raise BagError(f"{topic} is {found}, not nav_msgs/Odometry")
+
+            # reader.messages gives (connection, time in ns, raw bytes), in time order.
+            for connection, time_ns, raw in reader.messages(connections=connections):
+                msg = TYPESTORE.deserialize_ros1(raw, connection.msgtype)
+                position = msg.pose.pose.position
+                linear = msg.twist.twist.linear
+                times.append(time_ns / NANOSECONDS_PER_SECOND)
+                xs.append(position.x)
+                ys.append(position.y)
+                speeds.append(math.hypot(linear.x, linear.y))
+    except ReaderError as error:
+        raise BagError(f"{path} is not a readable ROS 1 bag: {error}") from error
+
+    return OdometryData(np.array(times), np.array(xs), np.array(ys), np.array(speeds))

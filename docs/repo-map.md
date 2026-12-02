@@ -22,10 +22,10 @@ bagman/
 │       ├── __main__.py   Command line entry point (`bagman <bag>`); opens the app
 │       ├── app.py        Textual app: summary box, topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
-│       ├── bagdata.py    All bag reading: overview, message timestamps per topic
+│       ├── bagdata.py    All bag reading: overview, message timestamps per topic, odometry
 │       └── summary.py    Run summary maths on numpy arrays (rates, rate over time, downsampling)
 └── tests/
-    ├── conftest.py       Fixtures: builds a small synthetic bag with known content
+    ├── conftest.py       Fixtures: small synthetic bags with known content (topics, odometry)
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)
     ├── test_bagdata.py   Tests for bagdata.py
     ├── test_main.py      Tests for the command line (error cases)

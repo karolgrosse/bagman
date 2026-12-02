@@ -34,16 +34,33 @@ ODOM_COUNT = 100  # 10 Hz for 10 s: messages at 0.0, 0.1, ... 9.9 s
 ODOM_PERIOD_NS = NS // 10
 CMD_VEL_COUNT_PER_PUBLISHER = 5  # two publishers on /cmd_vel, 5 messages each
 
+# The odometry_bag fixture: one /odom message per second, chosen so distance, idle
+# time and max speed can be worked out by hand. Each row: (t in s, x, y, vx, vy).
+ODOM_PATTERN = [
+    (0, 0.0, 0.0, 0.5, 0.0),  # drive forward at 0.5 m/s
+    (1, 0.5, 0.0, 0.5, 0.0),
+    (2, 1.0, 0.0, 2.0, 0.0),  # speed spike: twist says 2 m/s, position is normal
+    (3, 1.5, 0.0, 0.5, 0.0),
+    (4, 2.0, 0.0, 0.5, 0.0),
+    (5, 2.0, 0.0, 0.0, 0.0),  # standing still
+    (6, 2.0, 0.0, 0.0, 0.0),
+    # no messages at 7 and 8 s: odometry is silent
+    (9, 2.0, 0.0, 0.3, 0.4),  # drive diagonally: speed hypot(0.3, 0.4) = 0.5
+    (10, 2.3, 0.4, 0.3, 0.4),  # one 0.5 m step → total distance 2.0 + 0.5 = 2.5 m
+]
 
-def make_odometry(seq: int, stamp_ns: int, speed: float) -> Odometry:
-    """An Odometry message at the origin, driving forward at `speed` m/s."""
+
+def make_odometry(
+    seq: int, stamp_ns: int, vx: float, vy: float = 0.0, x: float = 0.0, y: float = 0.0
+) -> Odometry:
+    """An Odometry message at position (x, y), with velocity (vx, vy) in m/s."""
     stamp = Time(sec=stamp_ns // NS, nanosec=stamp_ns % NS)
     zero = Vector3(x=0.0, y=0.0, z=0.0)
     pose = Pose(
-        position=Point(x=0.0, y=0.0, z=0.0),
+        position=Point(x=x, y=y, z=0.0),
         orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0),
     )
-    twist = Twist(linear=Vector3(x=speed, y=0.0, z=0.0), angular=zero)
+    twist = Twist(linear=Vector3(x=vx, y=vy, z=0.0), angular=zero)
     return Odometry(
         header=Header(seq=seq, stamp=stamp, frame_id="odom"),
         child_frame_id="base_link",
@@ -80,7 +97,7 @@ def synthetic_bag(tmp_path: Path) -> Path:
 
         for i in range(ODOM_COUNT):
             t = START_NS + i * ODOM_PERIOD_NS
-            msg = make_odometry(seq=i, stamp_ns=t, speed=0.3)
+            msg = make_odometry(seq=i, stamp_ns=t, vx=0.3)
             writer.write(odom, t, TYPESTORE.serialize_ros1(msg, Odometry.__msgtype__))
 
         for i in range(CMD_VEL_COUNT_PER_PUBLISHER):
@@ -88,4 +105,20 @@ def synthetic_bag(tmp_path: Path) -> Path:
             data = TYPESTORE.serialize_ros1(make_twist(0.3), Twist.__msgtype__)
             writer.write(cmd_teleop, t, data)
             writer.write(cmd_planner, t + NS, data)  # at 1, 3, 5, 7, 9 s
+    return path
+
+
+@pytest.fixture
+def odometry_bag(tmp_path: Path) -> Path:
+    """A bag with only /odom, following ODOM_PATTERN (drive, spike, stop, gap)."""
+    path = tmp_path / "odometry.bag"
+    with Writer(path) as writer:
+        odom = writer.add_connection(
+            "/odom", Odometry.__msgtype__, typestore=TYPESTORE, callerid="/robot"
+        )
+        for seq, (t, x, y, vx, vy) in enumerate(ODOM_PATTERN):
+            stamp_ns = START_NS + t * NS
+            msg = make_odometry(seq, stamp_ns, vx=vx, vy=vy, x=x, y=y)
+            data = TYPESTORE.serialize_ros1(msg, Odometry.__msgtype__)
+            writer.write(odom, stamp_ns, data)
     return path
