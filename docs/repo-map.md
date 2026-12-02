@@ -23,13 +23,13 @@ bagman/
 │       ├── app.py        Textual app: summary box, topics table, rate graph
 │       ├── app.tcss      Styling for the app (Textual CSS: boxes, sizes, margins)
 │       ├── bagdata.py    All bag reading: overview, message timestamps per topic, odometry
-│       └── summary.py    Run summary maths on numpy arrays (rates, rate over time, downsampling)
+│       └── summary.py    Run summary maths on numpy arrays (rates, distance, speeds, idle time)
 └── tests/
     ├── conftest.py       Fixtures: small synthetic bags with known content (topics, odometry)
     ├── test_app.py       Tests for the app (headless, with Textual's Pilot)
     ├── test_bagdata.py   Tests for bagdata.py
     ├── test_main.py      Tests for the command line (error cases)
-    └── test_summary.py   Tests for summary.py (hand-made arrays + synthetic bag)
+    └── test_summary.py   Tests for summary.py (hand-made arrays + test bags)
 ```
 
 Not in git:

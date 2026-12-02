@@ -1,11 +1,18 @@
-"""Tests for summary.py: rate maths on hand-made arrays and on the synthetic bag."""
+"""Tests for summary.py: rate and odometry maths on hand-made arrays and test bags."""
 
 import numpy as np
 import pytest
 from conftest import NS, START_NS
 
-from bagman.bagdata import read_bag_info, read_topic_times
-from bagman.summary import downsample_max, precise_rate, rate_over_time
+from bagman.bagdata import OdometryData, read_bag_info, read_odometry, read_topic_times
+from bagman.summary import (
+    downsample_max,
+    idle_time,
+    odometry_summary,
+    path_length,
+    precise_rate,
+    rate_over_time,
+)
 
 # --- precise_rate ----------------------------------------------------------------
 
@@ -99,3 +106,84 @@ def test_synthetic_bag_odom_rate_over_time(synthetic_bag):
     rates = rate_over_time(times["/odom"], info.start, info.end)
     # 9.9 s → 10 one-second buckets, each holding 10 messages = 10 Hz.
     assert rates == pytest.approx(np.full(10, 10.0))
+
+
+# --- path_length ---------------------------------------------------------------------
+
+
+def test_path_length_adds_straight_steps():
+    # (0, 0) → (3, 0) → (3, 4): 3 m then 4 m.
+    assert path_length(np.array([0.0, 3.0, 3.0]), np.array([0.0, 0.0, 4.0])) == 7.0
+
+
+def test_path_length_diagonal_step():
+    # One step of (3, 4) is 5 m, not 3 + 4.
+    assert path_length(np.array([0.0, 3.0]), np.array([0.0, 4.0])) == 5.0
+
+
+def test_path_length_single_position_is_zero():
+    assert path_length(np.array([1.0]), np.array([2.0])) == 0.0
+
+
+# --- idle_time -----------------------------------------------------------------------
+
+
+def test_idle_time_counts_until_the_next_message():
+    times = np.array([0.0, 1.0, 2.0, 3.0])
+    speed = np.array([0.5, 0.0, 0.0, 0.5])
+    # Idle from 1 to 2 and from 2 to 3; the last message's speed has no interval.
+    assert idle_time(times, speed) == 2.0
+
+
+def test_idle_time_silent_stretch_after_idle_counts_as_idle():
+    times = np.array([0.0, 1.0, 4.0])
+    speed = np.array([0.5, 0.0, 0.0])
+    assert idle_time(times, speed) == 3.0  # 1 → 4
+
+
+def test_idle_time_limit_is_exclusive():
+    # Exactly IDLE_SPEED (0.05) is moving; just below is idle.
+    times = np.array([0.0, 1.0, 2.0])
+    assert idle_time(times, np.array([0.05, 0.05, 0.0])) == 0.0
+    assert idle_time(times, np.array([0.049, 0.05, 0.0])) == 1.0
+
+
+# --- odometry_summary ----------------------------------------------------------------
+
+
+def make_odom(times, x, speed) -> OdometryData:
+    """OdometryData driving along x only (y = 0), from plain lists."""
+    return OdometryData(
+        np.array(times, dtype=float),
+        np.array(x, dtype=float),
+        np.zeros(len(times)),
+        np.array(speed, dtype=float),
+    )
+
+
+def test_summary_too_few_messages_is_all_none():
+    summary = odometry_summary(make_odom([5.0], [0.0], [0.3]))
+    assert summary.distance is None
+    assert summary.duration is None
+    assert summary.average_speed is None
+    assert summary.moving_average_speed is None
+    assert summary.max_speed is None
+    assert summary.idle_time is None
+
+
+def test_summary_never_moving_has_no_moving_average():
+    summary = odometry_summary(make_odom([0.0, 1.0, 2.0], [0, 0, 0], [0, 0, 0]))
+    assert summary.idle_time == 2.0
+    assert summary.average_speed == 0.0
+    assert summary.moving_average_speed is None
+
+
+def test_summary_of_the_odometry_bag(odometry_bag):
+    """The numbers from ODOM_PATTERN in conftest, worked out by hand."""
+    summary = odometry_summary(read_odometry(odometry_bag, "/odom"))
+    assert summary.distance == pytest.approx(2.5)  # 4 × 0.5 m along x + 0.5 m diagonal
+    assert summary.duration == pytest.approx(10.0)  # 0 s → 10 s
+    assert summary.idle_time == pytest.approx(4.0)  # 5→6 s, plus the silent 6→9 s
+    assert summary.average_speed == pytest.approx(0.25)  # 2.5 m / 10 s
+    assert summary.moving_average_speed == pytest.approx(2.5 / 6)  # 2.5 m / (10 - 4) s
+    assert summary.max_speed == pytest.approx(2.0)  # the spike at 2 s
